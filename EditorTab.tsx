@@ -11,13 +11,14 @@ import ResizableHeader from './ResizableHeader';
 import SortableChannelRow from './SortableChannelRow';
 import SaveLogoModal from './SaveLogoModal';
 import { Channel } from './index';
+import { detectAudioLanguages } from './utils/xtreamClient';
 
 interface EditorTabProps {
     channelsHook: ReturnType<typeof useChannels>;
     settingsHook: ReturnType<typeof useSettings>;
 }
 
-type ColumnKey = 'status' | 'tvgId' | 'tvgName' | 'tvgLogo' | 'rating' | 'saveLogo' | 'groupTitle' | 'name' | 'url' | 'play';
+type ColumnKey = 'status' | 'tvgId' | 'tvgName' | 'tvgLogo' | 'rating' | 'audioLanguages' | 'saveLogo' | 'groupTitle' | 'name' | 'url' | 'play';
 
 const ALL_EDITOR_COLUMNS: { key: ColumnKey; label: string; onlyPro?: boolean }[] = [
     { key: 'status', label: 'Estado', onlyPro: true },
@@ -25,6 +26,7 @@ const ALL_EDITOR_COLUMNS: { key: ColumnKey; label: string; onlyPro?: boolean }[]
     { key: 'tvgName', label: 'tvg-name', onlyPro: true },
     { key: 'tvgLogo', label: 'Logo' },
     { key: 'rating', label: 'Rating' },
+    { key: 'audioLanguages', label: 'Idiomas' },
     { key: 'saveLogo', label: 'Guardar Logo', onlyPro: true },
     { key: 'groupTitle', label: 'Grupo' },
     { key: 'name', label: 'Nombre del canal' },
@@ -38,6 +40,7 @@ const DEFAULT_VISIBLE_COLUMNS: Record<ColumnKey, boolean> = {
     tvgName: true,
     tvgLogo: true,
     rating: false,
+    audioLanguages: true,
     saveLogo: true,
     groupTitle: true,
     name: true,
@@ -376,6 +379,7 @@ const EditorTab: React.FC<EditorTabProps> = ({ channelsHook, settingsHook }) => 
         if (isColumnVisible('tvgName')) width += columnWidths.tvgName;
         if (isColumnVisible('tvgLogo')) width += columnWidths.tvgLogo;
         if (isColumnVisible('rating')) width += columnWidths.rating;
+        if (isColumnVisible('audioLanguages')) width += columnWidths.audioLanguages;
         if (isColumnVisible('saveLogo')) width += columnWidths.saveLogo;
         if (isColumnVisible('groupTitle')) width += columnWidths.groupTitle;
         if (isColumnVisible('name')) width += columnWidths.name;
@@ -2065,9 +2069,13 @@ const EditorTab: React.FC<EditorTabProps> = ({ channelsHook, settingsHook }) => 
                                     }
 
                                     seriesTargets.forEach((target) => {
+                                        const inferredAudio = !target.audioLanguages
+                                            ? detectAudioLanguages({ title: target.name, categoryName: target.groupTitle })
+                                            : '';
                                         const targetUpdates: Partial<Channel> & { tvgId: string } = {
                                             tvgId: String(bestResult.id),
                                             rating: tmdbDetail?.rating || undefined,
+                                            ...(inferredAudio ? { audioLanguages: inferredAudio } : {}),
                                             ...(targetGroupTitle ? { groupTitle: targetGroupTitle } : {}),
                                             ...customFieldUpdates,
                                         };
@@ -2562,6 +2570,7 @@ const EditorTab: React.FC<EditorTabProps> = ({ channelsHook, settingsHook }) => 
         if (isColumnVisible('tvgName')) cols.push(`${columnWidths.tvgName}px`);
         if (isColumnVisible('tvgLogo')) cols.push(`${columnWidths.tvgLogo}px`);
         if (isColumnVisible('rating')) cols.push(`${columnWidths.rating}px`);
+        if (isColumnVisible('audioLanguages')) cols.push(`${columnWidths.audioLanguages}px`);
         if (isColumnVisible('saveLogo')) cols.push(`${columnWidths.saveLogo}px`);
         if (isColumnVisible('groupTitle')) cols.push(`${columnWidths.groupTitle}px`);
         if (isColumnVisible('name')) cols.push(`${columnWidths.name}px`);
@@ -3161,6 +3170,13 @@ const EditorTab: React.FC<EditorTabProps> = ({ channelsHook, settingsHook }) => 
                                         <span className="ml-1 text-[9px] text-blue-400 font-bold lowercase">(↑)</span>
                                     )}
                                 </button>
+                            </ResizableHeader>
+                        )}
+                        {isColumnVisible('audioLanguages') && (
+                            <ResizableHeader width={columnWidths.audioLanguages} onResize={(w) => handleResize('audioLanguages', w)} align="left">
+                                <span className="text-xs font-semibold uppercase tracking-wider text-emerald-300" title="Idiomas de audio (tvg-audio)">
+                                    Idiomas
+                                </span>
                             </ResizableHeader>
                         )}
                         {isColumnVisible('saveLogo') && (

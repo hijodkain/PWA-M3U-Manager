@@ -20,6 +20,7 @@ export interface Channel {
     poster?: string;
     backdrop?: string;
     trailer?: string;
+    audioLanguages?: string;
 }
 
 const parseM3U = (content: string): Channel[] => {
@@ -65,6 +66,7 @@ const parseM3U = (content: string): Channel[] => {
             const poster = info.match(/tvg-poster="([^"]*)"/)?.["1"] || '';
             const backdrop = info.match(/tvg-backdrop="([^"]*)"/)?.["1"] || '';
             const trailer = info.match(/tvg-trailer="([^"]*)"/)?.["1"] || info.match(/trailer="([^"]*)"/)?.["1"] || '';
+            const audioLanguages = info.match(/tvg-audio="([^"]*)"/)?.["1"] || '';
             const name = info.split(',').pop()?.trim() || '';
             
             if (name) {
@@ -89,6 +91,7 @@ const parseM3U = (content: string): Channel[] => {
                     poster: poster || undefined,
                     backdrop: backdrop || undefined,
                     trailer: trailer || undefined,
+                    audioLanguages: audioLanguages || undefined,
                 });
             }
         }

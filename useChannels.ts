@@ -100,6 +100,29 @@ export const useChannels = (setFailedChannels: React.Dispatch<React.SetStateActi
         });
     }, [setFailedChannels]);
 
+    const loadDirectChannels = useCallback((newChannels: Channel[], listName?: string) => {
+        const normalized = newChannels.map((ch, idx) => ({
+            ...ch,
+            order: idx + 1,
+        }));
+        setChannels(normalized);
+        setSelectedChannels([]);
+        setLastSelectedId(null);
+        setFilterGroup('Todos los canales');
+        setMainDomainFilter('Todos los dominios');
+        setStatusFilter('Todos');
+        setHistory([]);
+        setRedoHistory([]);
+        setFailedChannels([]);
+        if (listName) {
+            const safeName = listName.endsWith('.m3u') || listName.endsWith('.m3u8') ? listName : `${listName}.m3u`;
+            setFileName(safeName);
+            setOriginalFileName(safeName);
+        }
+        setError(null);
+        setIsLoading(false);
+    }, [setFailedChannels]);
+
     const handleFetchUrl = useCallback(async (urlOverride?: string): Promise<boolean> => {
         const targetUrl = (urlOverride ?? url).trim();
         if (!targetUrl) {
@@ -220,6 +243,7 @@ export const useChannels = (setFailedChannels: React.Dispatch<React.SetStateActi
             if (channel.poster) attributes += ` tvg-poster="${channel.poster}"`;
             if (channel.backdrop) attributes += ` tvg-backdrop="${channel.backdrop}"`;
             if (channel.trailer) attributes += ` tvg-trailer="${channel.trailer}"`;
+            if (channel.audioLanguages) attributes += ` tvg-audio="${channel.audioLanguages}"`;
             content += `#EXTINF:-1${attributes},${channel.name}\n${channel.url}\n`;
         });
         return content;
@@ -636,6 +660,7 @@ export const useChannels = (setFailedChannels: React.Dispatch<React.SetStateActi
         redoHistory,
         generateM3UContent,
         processM3UContent,
+        loadDirectChannels,
         handleVerifyChannels,
         handleDeleteFailed,
         isVerifying,

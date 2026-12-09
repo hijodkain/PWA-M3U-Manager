@@ -19,6 +19,7 @@ function esContenidoDeTexto(contentType, url) {
            contentType.includes('dash+xml') ||
            contentType.includes('xml') ||
            contentType.includes('json') ||
+           /player_api\.php|xmltv\.php/i.test(url) ||
            esRutaDeManifiesto(url);
 }
 
@@ -124,14 +125,17 @@ const handler = async (req, res) => {
         const controller = new AbortController();
         const timeoutId = setTimeout(() => controller.abort(), 30000);
         const upstreamUrl = new URL(fetchUrl);
+        const isXtreamEndpoint = /\/(player_api|get|xmltv)\.php/i.test(upstreamUrl.pathname);
         const upstreamHeaders: Record<string, string> = {
-            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-            'Accept': '*/*',
+            'User-Agent': isXtreamEndpoint
+                ? 'VLC/3.0.18 LibVLC/3.0.18'
+                : 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+            'Accept': isXtreamEndpoint ? 'application/json, text/plain, */*' : '*/*',
             'Accept-Language': 'es-ES,es;q=0.9,en;q=0.8',
         };
 
-        // No enviar Origin/Referer artificiales a Dropbox para evitar bloqueos o redirecciones HTML
-        if (!isDropboxUrl) {
+        // No enviar Origin/Referer artificiales a Dropbox ni a endpoints Xtream API
+        if (!isDropboxUrl && !isXtreamEndpoint) {
             upstreamHeaders.Origin = upstreamUrl.origin;
             upstreamHeaders.Referer = upstreamUrl.origin + '/';
         }

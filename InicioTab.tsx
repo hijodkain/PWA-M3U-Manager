@@ -5,6 +5,13 @@ import { useSettings } from './useSettings';
 import { useSmartSearch } from './useSmartSearch';
 import { getStorageItem, setStorageItem, removeStorageItem } from './utils/storage';
 import { fetchM3UContentFromUrl } from './utils/m3uFetch';
+import XtreamExtractorPanel from './XtreamExtractorPanel';
+import {
+    XtreamCatalog,
+    XtreamExtractionResult,
+    parseXtreamCredentials,
+    fetchXtreamCatalog,
+} from './utils/xtreamClient';
 
 interface InicioTabProps {
     channelsHook: ReturnType<typeof useChannels>;
@@ -52,6 +59,7 @@ const InicioTab: React.FC<InicioTabProps> = ({ channelsHook, settingsHook, onNav
         error,
         handleFetchUrl,
         handleFileUpload,
+        loadDirectChannels,
     } = channelsHook;
 
     const { savedUrls, addSavedUrl, dropboxRefreshToken } = settingsHook;
@@ -80,6 +88,14 @@ const InicioTab: React.FC<InicioTabProps> = ({ channelsHook, settingsHook, onNav
     const [selectedGroups, setSelectedGroups] = useState<Set<string>>(new Set());
     const [isUploading, setIsUploading] = useState(false);
     const [uploadStatus, setUploadStatus] = useState('');
+
+    // Estados para Extractor Inteligente Xtream Codes API
+    const [xtreamSession, setXtreamSession] = useState<{
+        catalog: XtreamCatalog;
+        mode: 'load' | 'add-repair';
+        name: string;
+    } | null>(null);
+    const [isXtreamConnecting, setIsXtreamConnecting] = useState(false);
 
     // Estados para búsqueda en Dropbox
     const [isSearchingDropbox, setIsSearchingDropbox] = useState(false);
@@ -954,32 +970,179 @@ const InicioTab: React.FC<InicioTabProps> = ({ channelsHook, settingsHook, onNav
         alert(`Añadida a Listas Reparadoras: ${fileItem.name}`);
     };
 
+    const loadMedicinaClassicM3U = async (rawInputUrl: string) => {
+        const { fetchUrl, suggestedName } = normalizeIptvUrl(rawInputUrl);
+        const content = await fetchM3UContentFromUrl(fetchUrl);
+
+        // Validate it's actually an M3U playlist
+        const trimmed = content.trimStart();
+        if (!trimmed.startsWith('#EXTM3U') && !trimmed.startsWith('#EXT')) {
+            throw new Error('La respuesta no es una lista M3U válida. Comprueba la URL.');
+        }
+
+        const rawName = prompt('Nombre para lista:', suggestedName);
+        if (!rawName) return;
+
+        const name = rawName.replace(/\s+/g, '-');
+        const groups = parseGroups(content);
+
+        setPreviewContent({ content, name, groups, sourceUrl: fetchUrl });
+        setMedicinaUrl('');
+    };
+
+    const handleMainUrlLoad = async () => {
+        const target = url.trim();
+        if (!target) return;
+
+        const xtreamCreds = parseXtreamCredentials(target);
+        if (xtreamCreds) {
+            setIsXtreamConnecting(true);
+            try {
+                const catalog = await fetchXtreamCatalog(xtreamCreds);
+                setXtreamSession({
+                    catalog,
+                    mode: 'load',
+                    name: xtreamCreds.suggestedName,
+                });
+                return;
+            } catch (xtErr) {
+                console.warn('Xtream API no disponible en carga principal, usando M3U clásico:', xtErr);
+            } finally {
+                setIsXtreamConnecting(false);
+            }
+        }
+
+        const ok = await handleFetchUrl();
+        if (ok) {
+            onNavigateToEditor();
+        }
+    };
+
     const handleMedicinaUrlLoad = async () => {
         if (!medicinaUrl) return;
         setIsMedicinaLoading(true);
         setMedicinaError('');
         try {
-            const { fetchUrl, suggestedName } = normalizeIptvUrl(medicinaUrl);
-            const content = await fetchM3UContentFromUrl(fetchUrl);
-
-            // Validate it's actually an M3U playlist
-            const trimmed = content.trimStart();
-            if (!trimmed.startsWith('#EXTM3U') && !trimmed.startsWith('#EXT')) {
-                throw new Error('La respuesta no es una lista M3U válida. Comprueba la URL.');
+            const xtreamCreds = parseXtreamCredentials(medicinaUrl);
+            if (xtreamCreds) {
+                try {
+                    const catalog = await fetchXtreamCatalog(xtreamCreds);
+                    setXtreamSession({
+                        catalog,
+                        mode: 'add-repair',
+                        name: xtreamCreds.suggestedName,
+                    });
+                    setMedicinaUrl('');
+                    return;
+                } catch (xtErr) {
+                    console.warn('Xtream API no disponible en reparadora, usando fallback M3U:', xtErr);
+                }
             }
 
-            const rawName = prompt('Nombre para lista:', suggestedName);
-            if (!rawName) return;
-
-            const name = rawName.replace(/\s+/g, '-');
-            const groups = parseGroups(content);
-
-            setPreviewContent({ content, name, groups, sourceUrl: fetchUrl });
-            setMedicinaUrl('');
+            await loadMedicinaClassicM3U(medicinaUrl);
         } catch (e) {
             setMedicinaError(e instanceof Error ? e.message : 'Error al cargar lista. Verifica la URL.');
         } finally {
             setIsMedicinaLoading(false);
+        }
+    };
+
+    const handleXtreamOpenInEditor = (result: XtreamExtractionResult, listName: string) => {
+        loadDirectChannels(result.channels, listName);
+        setXtreamSession(null);
+        onNavigateToEditor();
+    };
+
+    const handleXtreamSaveLocally = (result: XtreamExtractionResult, listName: string) => {
+        const cleanName = listName.replace(/\s+/g, '-');
+        const newList: SavedMedicinaList = {
+            id: Date.now().toString(),
+            name: cleanName,
+            url: 'local',
+            content: result.m3uContent,
+            sourceUrl: xtreamSession?.catalog.credentials.m3uFallbackUrl,
+        };
+        const updated = [...savedMedicinaLists, newList];
+        setSavedMedicinaLists(updated);
+        localStorage.setItem('medicinaLists', JSON.stringify(updated));
+        alert(
+            `Guardada localmente "${cleanName}" (${result.channels.length} elementos · ${result.stats.withTmdbId} con TMDB ID · ${result.stats.withAudio} con idiomas).`
+        );
+        setXtreamSession(null);
+    };
+
+    const handleXtreamUploadToDropbox = async (result: XtreamExtractionResult, listName: string) => {
+        if (!settingsHook.dropboxRefreshToken) {
+            throw new Error('Debes conectar tu cuenta de Dropbox en Ajustes primero.');
+        }
+
+        const now = new Date();
+        const dateSuffix = `${String(now.getDate()).padStart(2, '0')}-${String(now.getMonth() + 1).padStart(2, '0')}-${now.getFullYear()}`;
+        const baseName = listName.replace(/\s+/g, '-').replace(/\.(m3u8?)$/i, '');
+        const filename = `${baseName}_xtream_${dateSuffix}.m3u`;
+        const sourceUrl = xtreamSession?.catalog.credentials.m3uFallbackUrl;
+        const contentToUpload = sourceUrl
+            ? addSourceUrlComment(result.m3uContent, sourceUrl)
+            : result.m3uContent;
+
+        const accessToken = await getDropboxAccessToken();
+        const uploadPath = `/Listas Reparadoras/${filename}`;
+
+        const response = await fetch('https://content.dropboxapi.com/2/files/upload', {
+            method: 'POST',
+            headers: {
+                'Authorization': `Bearer ${accessToken}`,
+                'Dropbox-API-Arg': JSON.stringify({
+                    path: uploadPath,
+                    mode: 'add',
+                    autorename: true,
+                    mute: false,
+                }),
+                'Content-Type': 'application/octet-stream',
+            },
+            body: contentToUpload,
+        });
+        if (!response.ok) throw new Error('Falló la subida a Dropbox');
+
+        const data = await response.json();
+        const sharedUrl = await getOrCreateSharedUrl(accessToken, data.path_display);
+        if (!sharedUrl) throw new Error('Subido a Dropbox pero no se pudo generar enlace compartido.');
+
+        const newList: SavedMedicinaList = {
+            id: Date.now().toString(),
+            name: filename,
+            url: sharedUrl,
+            ...(sourceUrl ? { sourceUrl, dropboxPath: data.path_display } : {}),
+        };
+        const currentLists = JSON.parse(getStorageItem('medicinaLists') || '[]');
+        const updated = [...currentLists, newList];
+        setSavedMedicinaLists(updated);
+        setStorageItem('medicinaLists', JSON.stringify(updated));
+        alert(
+            `¡Subido a Dropbox! (${result.channels.length} elementos · ${result.stats.withTmdbId} con TMDB ID · ${result.stats.withAudio} con idiomas).`
+        );
+        setXtreamSession(null);
+    };
+
+    const handleXtreamFallbackToM3U = async () => {
+        if (!xtreamSession) return;
+        const { catalog, mode } = xtreamSession;
+        const fallbackUrl = catalog.credentials.m3uFallbackUrl;
+        setXtreamSession(null);
+
+        if (mode === 'load') {
+            const ok = await handleFetchUrl(fallbackUrl);
+            if (ok) onNavigateToEditor();
+        } else {
+            setIsMedicinaLoading(true);
+            setMedicinaError('');
+            try {
+                await loadMedicinaClassicM3U(fallbackUrl);
+            } catch (e) {
+                setMedicinaError(e instanceof Error ? e.message : 'Error al cargar lista M3U clásica.');
+            } finally {
+                setIsMedicinaLoading(false);
+            }
         }
     };
     
@@ -1242,24 +1405,38 @@ const InicioTab: React.FC<InicioTabProps> = ({ channelsHook, settingsHook, onNav
                                         type="text" 
                                         value={url} 
                                         onChange={e => setUrl(e.target.value)}
-                                        placeholder="Pegar URL de lista..."
+                                        placeholder="Pegar URL de lista o Xtream Codes..."
                                         className="w-full bg-gray-900 border border-gray-700 rounded-lg pl-9 pr-3 py-2 text-sm sm:text-base text-white focus:ring-2 focus:ring-blue-500 focus:border-transparent outline-none"
                                     />
                                 </div>
                                 <button 
-                                    onClick={async () => {
-                                        const ok = await handleFetchUrl();
-                                        if (ok) {
-                                            onNavigateToEditor();
-                                        }
-                                    }}
-                                    disabled={isLoading || !url}
+                                    onClick={handleMainUrlLoad}
+                                    disabled={isLoading || isXtreamConnecting || !url}
                                     className="bg-blue-600 hover:bg-blue-700 text-white px-4 rounded-lg font-medium flex items-center gap-2 disabled:opacity-50 text-sm"
                                 >
-                                    {isLoading ? <RefreshCw className="animate-spin" size={18} /> : <Download size={18} />}
-                                    <span className="hidden sm:inline">Cargar</span>
+                                    {isLoading || isXtreamConnecting ? <RefreshCw className="animate-spin" size={18} /> : <Download size={18} />}
+                                    <span className="hidden sm:inline">{isXtreamConnecting ? 'Conectando...' : 'Cargar'}</span>
                                 </button>
                             </div>
+
+                            {xtreamSession && xtreamSession.mode === 'load' && (
+                                <div className="mb-4">
+                                    <XtreamExtractorPanel
+                                        catalog={xtreamSession.catalog}
+                                        listName={xtreamSession.name}
+                                        onListNameChange={(name) =>
+                                            setXtreamSession((prev) => (prev ? { ...prev, name } : null))
+                                        }
+                                        mode="load"
+                                        tmdbApiKey={settingsHook.tmdbApiKey}
+                                        hasDropbox={Boolean(settingsHook.dropboxRefreshToken)}
+                                        onOpenInEditor={handleXtreamOpenInEditor}
+                                        onAddEpgSource={settingsHook.addSavedEpgUrl}
+                                        onFallbackToM3U={handleXtreamFallbackToM3U}
+                                        onCancel={() => setXtreamSession(null)}
+                                    />
+                                </div>
+                            )}
                             
                             {error && (
                                 <div className="mb-4 p-3 bg-red-900/30 border border-red-900/50 rounded-lg text-red-300 text-xs sm:text-sm flex items-center gap-2">
@@ -1302,7 +1479,24 @@ const InicioTab: React.FC<InicioTabProps> = ({ channelsHook, settingsHook, onNav
                 {/* 2. AÑADIR REPARADORA (Add Repair Screen) */}
                 {activeSubTab === 'add-repair' && (
                     <div className="max-w-4xl mx-auto space-y-6 animate-fadeIn">
-                        {previewContent ? (
+                        {xtreamSession && xtreamSession.mode === 'add-repair' ? (
+                            <XtreamExtractorPanel
+                                catalog={xtreamSession.catalog}
+                                listName={xtreamSession.name}
+                                onListNameChange={(name) =>
+                                    setXtreamSession((prev) => (prev ? { ...prev, name } : null))
+                                }
+                                mode="add-repair"
+                                tmdbApiKey={settingsHook.tmdbApiKey}
+                                hasDropbox={Boolean(settingsHook.dropboxRefreshToken)}
+                                onOpenInEditor={handleXtreamOpenInEditor}
+                                onUploadToDropbox={handleXtreamUploadToDropbox}
+                                onSaveLocally={handleXtreamSaveLocally}
+                                onAddEpgSource={settingsHook.addSavedEpgUrl}
+                                onFallbackToM3U={handleXtreamFallbackToM3U}
+                                onCancel={() => setXtreamSession(null)}
+                            />
+                        ) : previewContent ? (
                             <div className="bg-gray-800 rounded-xl p-6 border border-gray-700 shadow-lg space-y-6">
                                 <div className="text-center border-b border-gray-700 pb-4">
                                     <h3 className="text-xl font-bold text-white mb-1">Previsualización de Lista</h3>

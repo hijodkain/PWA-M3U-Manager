@@ -26,6 +26,7 @@ export interface Channel {
   poster?: string;
   backdrop?: string;
   trailer?: string;
+  audioLanguages?: string;
 }
 
 export interface EpgChannel {

@@ -8,6 +8,7 @@ const defaultWidths = {
     tvgName: 200,
     tvgLogo: 100,
     rating: 90,
+    audioLanguages: 130,
     saveLogo: 50,
     groupTitle: 180,
     name: 250,
