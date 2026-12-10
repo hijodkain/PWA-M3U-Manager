@@ -48,6 +48,7 @@ export const useChannels = (setFailedChannels: React.Dispatch<React.SetStateActi
     const [filterGroup, setFilterGroup] = useState<string>('Todos los canales');
     const [mainDomainFilter, setMainDomainFilter] = useState<string>('Todos los dominios');
     const [statusFilter, setStatusFilter] = useState<string>('Todos');
+    const [audioLanguageFilter, setAudioLanguageFilter] = useState<string>('Todos los idiomas');
     const [lastSelectedId, setLastSelectedId] = useState<string | null>(null);
     const selectAllCheckboxRef = useRef<HTMLInputElement>(null);
     const tableContainerRef = useRef<HTMLDivElement>(null);
@@ -75,6 +76,7 @@ export const useChannels = (setFailedChannels: React.Dispatch<React.SetStateActi
                     setFilterGroup('Todos los canales');
                     setMainDomainFilter('Todos los dominios');
                     setStatusFilter('Todos');
+                    setAudioLanguageFilter('Todos los idiomas');
                     setHistory([]);
                     setRedoHistory([]);
                     setFailedChannels([]);
@@ -111,6 +113,7 @@ export const useChannels = (setFailedChannels: React.Dispatch<React.SetStateActi
         setFilterGroup('Todos los canales');
         setMainDomainFilter('Todos los dominios');
         setStatusFilter('Todos');
+        setAudioLanguageFilter('Todos los idiomas');
         setHistory([]);
         setRedoHistory([]);
         setFailedChannels([]);
@@ -429,7 +432,26 @@ export const useChannels = (setFailedChannels: React.Dispatch<React.SetStateActi
         return ['Todos los dominios', ...Array.from(new Set(domains)).sort((a, b) => a.localeCompare(b))];
     }, [channels]);
 
-    // Salvaguarda: si el grupo o dominio filtrado ya no existe en la lista actual, restablecer al valor por defecto
+    const uniqueAudioLanguages = useMemo(() => {
+        const langSet = new Set<string>();
+        let hasEmpty = false;
+        channels.forEach((channel) => {
+            const raw = (channel.audioLanguages || '').trim();
+            if (!raw) {
+                hasEmpty = true;
+                return;
+            }
+            raw.split(',').forEach((part) => {
+                const clean = part.trim();
+                if (clean) langSet.add(clean);
+            });
+        });
+
+        const sorted = Array.from(langSet).sort((a, b) => a.localeCompare(b, 'es', { sensitivity: 'base' }));
+        return ['Todos los idiomas', ...sorted, ...(hasEmpty ? ['Sin idioma'] : [])];
+    }, [channels]);
+
+    // Salvaguarda: si el grupo, dominio o idioma filtrado ya no existe en la lista actual, restablecer al valor por defecto
     useEffect(() => {
         if (filterGroup !== 'Todos los canales' && !uniqueGroups.includes(filterGroup)) {
             setFilterGroup('Todos los canales');
@@ -441,6 +463,12 @@ export const useChannels = (setFailedChannels: React.Dispatch<React.SetStateActi
             setMainDomainFilter('Todos los dominios');
         }
     }, [uniqueDomains, mainDomainFilter]);
+
+    useEffect(() => {
+        if (audioLanguageFilter !== 'Todos los idiomas' && !uniqueAudioLanguages.includes(audioLanguageFilter)) {
+            setAudioLanguageFilter('Todos los idiomas');
+        }
+    }, [uniqueAudioLanguages, audioLanguageFilter]);
 
     const filteredChannels = useMemo(
         () => channels.filter((channel) => {
@@ -464,6 +492,16 @@ export const useChannels = (setFailedChannels: React.Dispatch<React.SetStateActi
 
             if (!matchesStatus) return false;
 
+            if (audioLanguageFilter !== 'Todos los idiomas') {
+                const rawAudio = (channel.audioLanguages || '').trim();
+                if (audioLanguageFilter === 'Sin idioma') {
+                    if (rawAudio) return false;
+                } else {
+                    const tokens = rawAudio.split(',').map((t) => t.trim().toLowerCase()).filter(Boolean);
+                    if (!tokens.includes(audioLanguageFilter.toLowerCase())) return false;
+                }
+            }
+
             if (mainDomainFilter === 'Todos los dominios') return true;
 
             try {
@@ -472,7 +510,7 @@ export const useChannels = (setFailedChannels: React.Dispatch<React.SetStateActi
                 return mainDomainFilter === '-- Sin dominio válido';
             }
         }),
-        [channels, filterGroup, mainDomainFilter, statusFilter]
+        [channels, filterGroup, mainDomainFilter, statusFilter, audioLanguageFilter]
     );
 
     const activeChannel = useMemo(() => channels.find((c) => c.id === activeId), [activeId, channels]);
@@ -635,7 +673,10 @@ export const useChannels = (setFailedChannels: React.Dispatch<React.SetStateActi
         setMainDomainFilter,
         statusFilter,
         setStatusFilter,
+        audioLanguageFilter,
+        setAudioLanguageFilter,
         uniqueDomains,
+        uniqueAudioLanguages,
         lastSelectedId,
         selectAllCheckboxRef,
         tableContainerRef,

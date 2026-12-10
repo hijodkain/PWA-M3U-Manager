@@ -48,6 +48,49 @@ const DEFAULT_VISIBLE_COLUMNS: Record<ColumnKey, boolean> = {
     play: true,
 };
 
+type ClearableFieldKey =
+    | 'tvgId'
+    | 'tvgName'
+    | 'tvgLogo'
+    | 'groupTitle'
+    | 'rating'
+    | 'audioLanguages'
+    | 'director'
+    | 'releaseDate'
+    | 'genre'
+    | 'streamingPlatform'
+    | 'cast'
+    | 'overview'
+    | 'duration'
+    | 'poster'
+    | 'backdrop'
+    | 'trailer';
+
+const CLEARABLE_CHANNEL_FIELDS: Array<{
+    key: ClearableFieldKey;
+    label: string;
+    m3uTag: string;
+    emptyValue: '' | undefined;
+    isExtraMetadata?: boolean;
+}> = [
+    { key: 'tvgId', label: 'ID', m3uTag: 'tvg-id', emptyValue: '' },
+    { key: 'tvgName', label: 'TVG-Name', m3uTag: 'tvg-name', emptyValue: '' },
+    { key: 'tvgLogo', label: 'Logo', m3uTag: 'tvg-logo', emptyValue: '' },
+    { key: 'groupTitle', label: 'Grupo', m3uTag: 'group-title', emptyValue: '' },
+    { key: 'rating', label: 'Rating', m3uTag: 'rating', emptyValue: undefined, isExtraMetadata: true },
+    { key: 'audioLanguages', label: 'Idiomas', m3uTag: 'tvg-audio', emptyValue: undefined, isExtraMetadata: true },
+    { key: 'director', label: 'Director', m3uTag: 'tvg-director', emptyValue: undefined, isExtraMetadata: true },
+    { key: 'releaseDate', label: 'Fecha de estreno', m3uTag: 'tvg-release-date', emptyValue: undefined, isExtraMetadata: true },
+    { key: 'genre', label: 'Género', m3uTag: 'tvg-genre', emptyValue: undefined, isExtraMetadata: true },
+    { key: 'streamingPlatform', label: 'Plataforma', m3uTag: 'tvg-platform', emptyValue: undefined, isExtraMetadata: true },
+    { key: 'cast', label: 'Reparto', m3uTag: 'tvg-cast', emptyValue: undefined, isExtraMetadata: true },
+    { key: 'overview', label: 'Sinopsis', m3uTag: 'tvg-overview', emptyValue: undefined, isExtraMetadata: true },
+    { key: 'duration', label: 'Duración', m3uTag: 'tvg-duration', emptyValue: undefined, isExtraMetadata: true },
+    { key: 'poster', label: 'Póster', m3uTag: 'tvg-poster', emptyValue: undefined, isExtraMetadata: true },
+    { key: 'backdrop', label: 'Imagen de fondo', m3uTag: 'tvg-backdrop', emptyValue: undefined, isExtraMetadata: true },
+    { key: 'trailer', label: 'Tráiler', m3uTag: 'tvg-trailer', emptyValue: undefined, isExtraMetadata: true },
+];
+
 type TmdbMediaType = 'movie' | 'tv';
 type TmdbGroupClassification = TmdbMediaType | 'live';
 
@@ -203,6 +246,8 @@ const EditorTab: React.FC<EditorTabProps> = ({ channelsHook, settingsHook }) => 
     });
     const [showTmdbFieldsDropdown, setShowTmdbFieldsDropdown] = useState(false);
     const tmdbDropdownRef = useRef<HTMLDivElement>(null);
+    const [showClearFieldDropdown, setShowClearFieldDropdown] = useState(false);
+    const clearFieldDropdownRef = useRef<HTMLDivElement>(null);
 
     const updateTmdbExtractionField = (field: TmdbExtractionFieldKey, value: boolean) => {
         setTmdbExtractionFields((prev) => {
@@ -257,7 +302,10 @@ const EditorTab: React.FC<EditorTabProps> = ({ channelsHook, settingsHook }) => 
         setMainDomainFilter,
         statusFilter,
         setStatusFilter,
+        audioLanguageFilter,
+        setAudioLanguageFilter,
         uniqueDomains,
+        uniqueAudioLanguages,
         selectAllCheckboxRef,
         tableContainerRef,
         handleFetchUrl,
@@ -322,6 +370,9 @@ const EditorTab: React.FC<EditorTabProps> = ({ channelsHook, settingsHook }) => 
             if (tmdbDropdownRef.current && !tmdbDropdownRef.current.contains(event.target as Node)) {
                 setShowTmdbFieldsDropdown(false);
             }
+            if (clearFieldDropdownRef.current && !clearFieldDropdownRef.current.contains(event.target as Node)) {
+                setShowClearFieldDropdown(false);
+            }
         };
 
         document.addEventListener('mousedown', handleClickOutside);
@@ -338,7 +389,7 @@ const EditorTab: React.FC<EditorTabProps> = ({ channelsHook, settingsHook }) => 
         setUrlSortMode('none');
         setDomainCycleStep(0);
         setTableSortMode('none');
-    }, [filterGroup, mainDomainFilter, statusFilter, nameSearch]);
+    }, [filterGroup, mainDomainFilter, statusFilter, audioLanguageFilter, nameSearch]);
 
     const isColumnVisible = (key: ColumnKey) => {
         if (isSencillo && (key === 'status' || key === 'tvgId' || key === 'tvgName' || key === 'url' || key === 'saveLogo')) {
@@ -865,6 +916,48 @@ const EditorTab: React.FC<EditorTabProps> = ({ channelsHook, settingsHook }) => 
             )
         );
         channelsHook.saveStateToHistory();
+    };
+
+    const handleClearField = (fieldKey: ClearableFieldKey) => {
+        const fieldConfig = CLEARABLE_CHANNEL_FIELDS.find((f) => f.key === fieldKey);
+        if (!fieldConfig) return;
+        const selectedSet = new Set(selectedChannels);
+        channelsHook.setChannels(prev =>
+            prev.map(ch =>
+                selectedSet.has(ch.id)
+                    ? { ...ch, [fieldKey]: fieldConfig.emptyValue }
+                    : ch
+            )
+        );
+        channelsHook.saveStateToHistory();
+        setShowClearFieldDropdown(false);
+    };
+
+    const handleClearAllExtraMetadata = () => {
+        const selectedSet = new Set(selectedChannels);
+        channelsHook.setChannels(prev =>
+            prev.map(ch =>
+                selectedSet.has(ch.id)
+                    ? {
+                        ...ch,
+                        rating: undefined,
+                        audioLanguages: undefined,
+                        director: undefined,
+                        releaseDate: undefined,
+                        genre: undefined,
+                        streamingPlatform: undefined,
+                        cast: undefined,
+                        overview: undefined,
+                        duration: undefined,
+                        poster: undefined,
+                        backdrop: undefined,
+                        trailer: undefined,
+                    }
+                    : ch
+            )
+        );
+        channelsHook.saveStateToHistory();
+        setShowClearFieldDropdown(false);
     };
 
     const escapeRegexForWildcard = (value: string) =>
@@ -2639,6 +2732,59 @@ const EditorTab: React.FC<EditorTabProps> = ({ channelsHook, settingsHook }) => 
                                     >
                                         Eliminar Name
                                     </button>
+                                    <div ref={clearFieldDropdownRef} className="relative">
+                                        <button
+                                            type="button"
+                                            onClick={() => setShowClearFieldDropdown(prev => !prev)}
+                                            className="bg-red-900/60 hover:bg-red-800/80 text-red-100 font-medium py-1 px-3 rounded text-xs border border-red-700/70 inline-flex items-center gap-1"
+                                            title="Elegir cualquier campo para borrarlo en los canales seleccionados"
+                                        >
+                                            <span>Eliminar campo</span>
+                                            <ChevronDown size={13} className={`transition-transform ${showClearFieldDropdown ? 'rotate-180' : ''}`} />
+                                        </button>
+                                        {showClearFieldDropdown && (
+                                            <div className="absolute left-0 mt-1 w-64 bg-gray-800 border border-gray-600 rounded-lg shadow-2xl z-30 py-1.5 max-h-80 overflow-y-auto custom-scrollbar">
+                                                <div className="px-3 py-1 text-[10px] uppercase tracking-wider text-gray-400 font-semibold border-b border-gray-700 mb-1">
+                                                    Borrar campo en {selectedChannels.length} seleccionados
+                                                </div>
+                                                {CLEARABLE_CHANNEL_FIELDS.map((field) => {
+                                                    const populatedCount = channels.reduce((acc, ch) => {
+                                                        if (!selectedChannels.includes(ch.id)) return acc;
+                                                        const val = ch[field.key];
+                                                        return val && String(val).trim() ? acc + 1 : acc;
+                                                    }, 0);
+                                                    return (
+                                                        <button
+                                                            key={field.key}
+                                                            type="button"
+                                                            onClick={() => handleClearField(field.key)}
+                                                            disabled={populatedCount === 0}
+                                                            className="w-full px-3 py-1.5 text-left text-xs flex items-center justify-between gap-2 hover:bg-gray-700 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+                                                            title={`Borra ${field.m3uTag} en los canales seleccionados`}
+                                                        >
+                                                            <span className="text-gray-200 truncate">
+                                                                {field.label}{' '}
+                                                                <span className="text-[10px] text-gray-400">({field.m3uTag})</span>
+                                                            </span>
+                                                            <span className={`text-[10px] px-1.5 py-0.5 rounded font-semibold shrink-0 ${populatedCount > 0 ? 'bg-red-900/50 text-red-200' : 'bg-gray-700 text-gray-500'}`}>
+                                                                {populatedCount}
+                                                            </span>
+                                                        </button>
+                                                    );
+                                                })}
+                                                <div className="border-t border-gray-700 mt-1 pt-1 px-2">
+                                                    <button
+                                                        type="button"
+                                                        onClick={handleClearAllExtraMetadata}
+                                                        className="w-full px-2 py-1.5 text-left text-xs font-semibold text-red-300 hover:bg-red-900/40 rounded transition-colors"
+                                                        title="Borra rating, idiomas y todos los metadatos TMDB/Xtream"
+                                                    >
+                                                        Limpiar todos los metadatos extra
+                                                    </button>
+                                                </div>
+                                            </div>
+                                        )}
+                                    </div>
                                 </div>
                             </div>
 
@@ -2781,6 +2927,22 @@ const EditorTab: React.FC<EditorTabProps> = ({ channelsHook, settingsHook }) => 
                                     <option value="Fallidos">Fallidos</option>
                                     <option value="Verificando">Verificando</option>
                                     <option value="Pendientes">Pendientes</option>
+                                </select>
+                            </div>
+
+                            <div className="flex items-center">
+                                <span className="text-xs text-gray-400 mr-2 uppercase tracking-wide font-semibold">Idioma</span>
+                                <select
+                                    id="audio-language-filter"
+                                    value={audioLanguageFilter}
+                                    onChange={(e) => setAudioLanguageFilter(e.target.value)}
+                                    className="bg-gray-900 border border-gray-600 rounded-lg px-3 py-1.5 text-sm text-white focus:ring-1 focus:ring-emerald-500 focus:border-emerald-500 max-w-[180px] truncate"
+                                >
+                                    {uniqueAudioLanguages.map((lang) => (
+                                        <option key={lang} value={lang}>
+                                            {lang}
+                                        </option>
+                                    ))}
                                 </select>
                             </div>
 
