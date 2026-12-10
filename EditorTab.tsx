@@ -1202,11 +1202,29 @@ const EditorTab: React.FC<EditorTabProps> = ({ channelsHook, settingsHook }) => 
             return 'live';
         }
 
-        if (/(^|\W)(series|tv series|shows?|temporadas?|anime)(\W|$)/i.test(normalized)) {
+        if (/(^|\W)(series?|miniseries?|docuseries?|tv series|shows?|temporadas?|anime|doramas?|novelas?|telenovelas?|sitcoms?)(\W|$)/i.test(normalized)) {
             return 'tv';
         }
 
         return 'movie';
+    };
+
+    const isDefiniteSeriesChannel = (channel: Channel): boolean => {
+        const texts = [channel.name, channel.tvgName].filter((t): t is string => Boolean(t && t.trim()));
+        for (const raw of texts) {
+            if (
+                /\bS\d{1,2}\s*[-._ ]?\s*E\d{1,3}\b/i.test(raw) ||
+                /\b\d{1,2}x\d{1,3}\b/i.test(raw) ||
+                /\bT\d{1,2}\s*[-._ ]?\s*(?:E|EP|x)\s*\d{1,3}\b/i.test(raw) ||
+                /(?:temporada|temp\.?)\s*\d{1,2}\s*(?:episodio|ep\.?|cap\.?|cap[ií]tulo)\s*\d{1,3}\b/i.test(raw)
+            ) {
+                return true;
+            }
+        }
+        if (/\/series\//i.test(channel.url || '')) {
+            return true;
+        }
+        return false;
     };
 
     const normalizeTmdbTitle = (value: string) => {
@@ -1911,11 +1929,12 @@ const EditorTab: React.FC<EditorTabProps> = ({ channelsHook, settingsHook }) => 
         seasonCache: Map<string, Awaited<ReturnType<typeof fetchTmdbSeasonDetail>>>,
         includeTvgId: boolean
     ): Promise<Partial<Channel>> => {
+        const effectiveMediaType: TmdbMediaType = isDefiniteSeriesChannel(channel) ? 'tv' : resolvedMediaType;
         let targetGroupTitle: string | undefined = undefined;
         if (assignTmdbGroup) {
             const detectedPlatform = detectTmdbPlatform(channel, detail);
             const detectedGenre = detectTmdbGenre(detail);
-            const formattedType = resolvedMediaType === 'movie' ? 'Movies' : 'Series';
+            const formattedType = effectiveMediaType === 'movie' ? 'Movies' : 'Series';
             targetGroupTitle = `${formattedType} - ${detectedPlatform} | ${detectedGenre}`;
         }
 
@@ -1927,7 +1946,7 @@ const EditorTab: React.FC<EditorTabProps> = ({ channelsHook, settingsHook }) => 
             ...customFieldUpdates,
         };
 
-        if (resolvedMediaType === 'tv') {
+        if (effectiveMediaType === 'tv') {
             const epInfo = parseEpisodeInfo(channel.name, channel.tvgName);
             if (epInfo) {
                 if (tmdbExtractionFields.localizedName) {
@@ -2023,21 +2042,26 @@ const EditorTab: React.FC<EditorTabProps> = ({ channelsHook, settingsHook }) => 
                             return;
                         }
 
+                        const isSeries = isDefiniteSeriesChannel(channel);
                         const classification = detectGroupClassification(channel.groupTitle || '');
-                        if (classification === 'live') {
+                        if (!isSeries && classification === 'live') {
                             skippedLive += 1;
                             return;
                         }
 
-                        const primaryType: TmdbMediaType = classification === 'tv' ? 'tv' : 'movie';
-                        const secondaryType: TmdbMediaType = primaryType === 'movie' ? 'tv' : 'movie';
+                        const candidateTypes: TmdbMediaType[] = isSeries
+                            ? ['tv']
+                            : classification === 'tv'
+                                ? ['tv', 'movie']
+                                : ['movie', 'tv'];
 
-                        let resolvedMediaType: TmdbMediaType = primaryType;
-                        let detail = await getCachedDetail(tmdbId, primaryType);
-                        if (!detail) {
-                            detail = await getCachedDetail(tmdbId, secondaryType);
+                        let resolvedMediaType: TmdbMediaType = candidateTypes[0];
+                        let detail: Awaited<ReturnType<typeof fetchTmdbDetail>> = null;
+                        for (const candidateType of candidateTypes) {
+                            detail = await getCachedDetail(tmdbId, candidateType);
                             if (detail) {
-                                resolvedMediaType = secondaryType;
+                                resolvedMediaType = candidateType;
+                                break;
                             }
                         }
 
@@ -2099,9 +2123,9 @@ const EditorTab: React.FC<EditorTabProps> = ({ channelsHook, settingsHook }) => 
         }
     };
 
-    // Botón "TMDB revisión profunda": limpia el título del nombre del canal, busca su TMDB-id,
-    // comprueba que corresponda contra el tvg-logo y, solo si coincide, añade tvg-id y los campos seleccionados.
-    // Nunca modifica tvg-name.
+    // Botón "Encontrar TMDB-id": busca el TMDB-id usando los campos que ya tiene cada fila
+    // y lo cruza contra el tvg-logo para corroborar que corresponde. Solo asigna tvg-id.
+    // Nunca modifica tvg-name ni el resto de campos.
     const handleDeepTmdbReview = async () => {
         if (isSyncingTmdbMetadata) return;
 
@@ -2119,7 +2143,7 @@ const EditorTab: React.FC<EditorTabProps> = ({ channelsHook, settingsHook }) => 
             return;
         }
 
-        const updates = new Map<string, Partial<Channel>>();
+        const updates = new Map<string, string>();
         const detailCache = new Map<string, Awaited<ReturnType<typeof fetchTmdbDetail>>>();
         const seasonCache = new Map<string, Awaited<ReturnType<typeof fetchTmdbSeasonDetail>>>();
         let processed = 0;
@@ -2147,8 +2171,9 @@ const EditorTab: React.FC<EditorTabProps> = ({ channelsHook, settingsHook }) => 
 
                 await Promise.all(batch.map(async (channel) => {
                     try {
+                        const isSeries = isDefiniteSeriesChannel(channel);
                         const classification = detectGroupClassification(channel.groupTitle || '');
-                        if (classification === 'live') {
+                        if (!isSeries && classification === 'live') {
                             notFound += 1;
                             return;
                         }
@@ -2160,73 +2185,98 @@ const EditorTab: React.FC<EditorTabProps> = ({ channelsHook, settingsHook }) => 
                         }
 
                         const rawName = (channel.name || '').trim();
-                        const cleanedTitle = getDeepTmdbQuery(rawName);
-                        if (!cleanedTitle) {
+                        const rawTvgName = (channel.tvgName || '').trim();
+                        const cleanedFromName = getDeepTmdbQuery(rawName);
+                        const cleanedFromTvgName = rawTvgName ? getDeepTmdbQuery(rawTvgName) : '';
+                        const queryTitles: string[] = [];
+                        if (cleanedFromName) queryTitles.push(cleanedFromName);
+                        if (cleanedFromTvgName && !queryTitles.includes(cleanedFromTvgName)) {
+                            queryTitles.push(cleanedFromTvgName);
+                        }
+
+                        if (queryTitles.length === 0) {
                             noQuery += 1;
                             return;
                         }
 
-                        const { year } = extractYearFromTitle(rawName);
-                        const searchQuery = year ? `${cleanedTitle} (${year})` : cleanedTitle;
+                        const releaseDateYear = channel.releaseDate?.match(/\b(19\d{2}|20\d{2})\b/)?.[1];
+                        const titleYear = extractYearFromTitle(rawName).year || extractYearFromTitle(rawTvgName).year;
+                        const year = releaseDateYear || (titleYear ? String(titleYear) : '');
 
-                        const primaryType: TmdbMediaType = classification === 'tv' ? 'tv' : 'movie';
-                        const secondaryType: TmdbMediaType = primaryType === 'movie' ? 'tv' : 'movie';
+                        const candidateTypes: TmdbMediaType[] = isSeries
+                            ? ['tv']
+                            : classification === 'tv'
+                                ? ['tv', 'movie']
+                                : ['movie', 'tv'];
+
+                        const epInfo = isSeries ? parseEpisodeInfo(channel.name, channel.tvgName) : null;
 
                         let matchedId: number | null = null;
-                        let matchedMediaType: TmdbMediaType = primaryType;
-                        let matchedDetail: NonNullable<Awaited<ReturnType<typeof fetchTmdbDetail>>> | null = null;
 
-                        for (const candidateType of [primaryType, secondaryType] as const) {
-                            const results = await searchTmdbWithFallbacks(searchQuery, candidateType, tmdbApiKey);
-                            if (results.length === 0) continue;
+                        for (const candidateType of candidateTypes) {
+                            for (const baseTitle of queryTitles) {
+                                const searchQuery = year ? `${baseTitle} (${year})` : baseTitle;
+                                const results = await searchTmdbWithFallbacks(searchQuery, candidateType, tmdbApiKey);
+                                if (results.length === 0) continue;
 
-                            const bestResult = getBestTmdbResult(results, cleanedTitle);
-                            const orderedCandidates: TmdbSearchItem[] = [];
-                            if (bestResult) {
-                                orderedCandidates.push(bestResult);
-                            }
-                            for (const item of results) {
-                                if (orderedCandidates.length >= 5) break;
-                                if (!orderedCandidates.some((c) => c.id === item.id)) {
-                                    orderedCandidates.push(item);
+                                const bestResult = getBestTmdbResult(results, baseTitle);
+                                const orderedCandidates: TmdbSearchItem[] = [];
+                                if (bestResult) {
+                                    orderedCandidates.push(bestResult);
                                 }
-                            }
-
-                            for (const candidate of orderedCandidates) {
-                                const detail = await getCachedDetail(candidate.id, candidateType);
-                                if (!detail) continue;
-
-                                const logoMatches =
-                                    detail.allImageFileNames.has(sourceLogoFile) ||
-                                    hasMatchingTmdbLogo(channel.tvgLogo, detail.logoUrl);
-
-                                if (logoMatches) {
-                                    matchedId = candidate.id;
-                                    matchedMediaType = candidateType;
-                                    matchedDetail = detail;
-                                    break;
+                                for (const item of results) {
+                                    if (orderedCandidates.length >= 5) break;
+                                    if (!orderedCandidates.some((c) => c.id === item.id)) {
+                                        orderedCandidates.push(item);
+                                    }
                                 }
+
+                                for (const candidate of orderedCandidates) {
+                                    const detail = await getCachedDetail(candidate.id, candidateType);
+                                    if (!detail) continue;
+
+                                    let logoMatches =
+                                        detail.allImageFileNames.has(sourceLogoFile) ||
+                                        hasMatchingTmdbLogo(channel.tvgLogo, detail.logoUrl);
+
+                                    // En series, el tvg-logo del episodio puede ser el póster de la temporada o el still del capítulo
+                                    if (!logoMatches && candidateType === 'tv' && epInfo) {
+                                        const seasonKey = `${candidate.id}:${epInfo.season}`;
+                                        let seasonData = seasonCache.get(seasonKey);
+                                        if (seasonData === undefined) {
+                                            seasonData = await fetchTmdbSeasonDetail(candidate.id, epInfo.season, tmdbApiKey);
+                                            seasonCache.set(seasonKey, seasonData);
+                                        }
+                                        if (seasonData) {
+                                            const seasonPosterFile = extractImageFileName(seasonData.seasonPoster || '');
+                                            const epStillFile = extractImageFileName(seasonData.episodeStills.get(epInfo.episode) || '');
+                                            if (
+                                                (seasonPosterFile && seasonPosterFile === sourceLogoFile) ||
+                                                (epStillFile && epStillFile === sourceLogoFile)
+                                            ) {
+                                                logoMatches = true;
+                                            }
+                                        }
+                                    }
+
+                                    if (logoMatches) {
+                                        matchedId = candidate.id;
+                                        break;
+                                    }
+                                }
+
+                                if (matchedId) break;
                             }
 
-                            if (matchedDetail) break;
+                            if (matchedId) break;
                         }
 
-                        if (!matchedId || !matchedDetail) {
+                        if (!matchedId) {
                             notFound += 1;
                             return;
                         }
 
-                        const channelUpdate = await buildChannelUpdateFromTmdbDetail(
-                            channel,
-                            matchedId,
-                            matchedMediaType,
-                            matchedDetail,
-                            tmdbApiKey,
-                            seasonCache,
-                            true
-                        );
-
-                        updates.set(channel.id, channelUpdate);
+                        updates.set(channel.id, String(matchedId));
                     } catch {
                         errors += 1;
                     } finally {
@@ -2238,13 +2288,12 @@ const EditorTab: React.FC<EditorTabProps> = ({ channelsHook, settingsHook }) => 
 
             if (updates.size > 0) {
                 channelsHook.setChannels((previous) => previous.map((channel) => {
-                    const update = updates.get(channel.id);
-                    if (!update) return channel;
+                    const matchedTvgId = updates.get(channel.id);
+                    if (!matchedTvgId) return channel;
 
-                    const { tvgName: _ignoredTvgName, ...safeUpdate } = update;
                     return {
                         ...channel,
-                        ...safeUpdate,
+                        tvgId: matchedTvgId,
                     };
                 }));
                 channelsHook.saveStateToHistory();
@@ -2252,7 +2301,7 @@ const EditorTab: React.FC<EditorTabProps> = ({ channelsHook, settingsHook }) => 
 
             setTmdbRunSummary({
                 groupName: 'canales seleccionados (verificados por logo)',
-                mediaTypeLabel: 'revisión profunda',
+                mediaTypeLabel: 'Encontrar TMDB-id',
                 updated: updates.size,
                 noQuery,
                 notFound,
@@ -3439,19 +3488,17 @@ const EditorTab: React.FC<EditorTabProps> = ({ channelsHook, settingsHook }) => 
                                             <button
                                                 onClick={() => void handleFillFromTmdbByTvgId()}
                                                 disabled={isAssigningTmdbIds || selectedChannels.length === 0}
-                                                className="relative flex h-10 w-[162px] items-center overflow-hidden rounded-l-full p-1.5 transition-opacity hover:opacity-95 disabled:cursor-not-allowed disabled:opacity-40"
-                                                title="Toma el tvg-id como TMDB-id de los canales seleccionados y rellena los campos seleccionados (y el grupo con formato si está marcado). Nunca modifica tvg-name."
+                                                className="relative flex h-10 items-center gap-2 rounded-l-full px-3.5 text-[12px] font-semibold text-cyan-200 transition-opacity hover:opacity-95 disabled:cursor-not-allowed disabled:opacity-40"
+                                                title="Toma el tvg-id como TMDB-id de los canales seleccionados y completa o reescribe los campos seleccionados (y el grupo con formato si está marcado). Nunca modifica tvg-name."
                                             >
                                                 <img
                                                     src="/icons8-the-movie-database.svg"
                                                     alt="TMDB"
-                                                    className="pointer-events-none absolute inset-1.5 h-auto w-auto object-contain"
+                                                    className="pointer-events-none h-5 w-auto object-contain shrink-0"
                                                 />
-                                                {isAssigningTmdbIds && (
-                                                    <span className="absolute inset-0 flex items-center justify-center bg-gray-950/70 text-[11px] font-semibold text-white">
-                                                        Buscando...
-                                                    </span>
-                                                )}
+                                                <span className="whitespace-nowrap">
+                                                    {isAssigningTmdbIds ? 'Completando...' : 'Completar campos'}
+                                                </span>
                                             </button>
                                             <div className="h-5 w-[1px] bg-cyan-500/30" />
                                             <button
@@ -3553,13 +3600,13 @@ const EditorTab: React.FC<EditorTabProps> = ({ channelsHook, settingsHook }) => 
                                             onClick={() => void handleDeepTmdbReview()}
                                             disabled={isSyncingTmdbMetadata || selectedChannels.length === 0}
                                             className="flex h-10 items-center rounded-full border border-emerald-500/40 bg-gray-900 px-4 text-[12px] font-semibold text-emerald-200 shadow-lg shadow-emerald-900/20 transition-opacity hover:opacity-95 disabled:cursor-not-allowed disabled:opacity-40"
-                                            title="Limpia el nombre del canal, busca su TMDB-id y lo comprueba contra tvg-logo. Solo si coincide, añade tvg-id y los campos seleccionados. Nunca modifica tvg-name."
+                                            title="Busca el TMDB-id usando los campos de cada fila seleccionada y lo cruza con tvg-logo para corroborar que coincide. Solo rellena tvg-id (nunca modifica tvg-name)."
                                         >
-                                            {isSyncingTmdbMetadata ? 'TMDB revisando...' : 'TMDB revisión profunda'}
+                                            {isSyncingTmdbMetadata ? 'Buscando TMDB-id...' : 'Encontrar TMDB-id'}
                                         </button>
                                         {tmdbMetadataProgress && (
                                             <p className="text-[11px] text-emerald-300">
-                                                TMDB revisión: {tmdbMetadataProgress.processed} / {tmdbMetadataProgress.total}
+                                                TMDB-id: {tmdbMetadataProgress.processed} / {tmdbMetadataProgress.total}
                                             </p>
                                         )}
                                     </div>
