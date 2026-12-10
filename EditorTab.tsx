@@ -8,7 +8,7 @@ import { useSettings } from './useSettings';
 import { useAppMode } from './AppModeContext';
 import { useColumnResizing } from './useColumnResizing';
 import ResizableHeader from './ResizableHeader';
-import SortableChannelRow from './SortableChannelRow';
+import SortableChannelRow, { EditorColumnKey } from './SortableChannelRow';
 import SaveLogoModal from './SaveLogoModal';
 import { Channel } from './index';
 import { detectAudioLanguages } from './utils/xtreamClient';
@@ -18,18 +18,28 @@ interface EditorTabProps {
     settingsHook: ReturnType<typeof useSettings>;
 }
 
-type ColumnKey = 'status' | 'tvgId' | 'tvgName' | 'tvgLogo' | 'rating' | 'audioLanguages' | 'saveLogo' | 'groupTitle' | 'name' | 'url' | 'play';
+type ColumnKey = EditorColumnKey;
 
-const ALL_EDITOR_COLUMNS: { key: ColumnKey; label: string; onlyPro?: boolean }[] = [
+const ALL_EDITOR_COLUMNS: { key: ColumnKey; label: string; m3uTag?: string; onlyPro?: boolean }[] = [
     { key: 'status', label: 'Estado', onlyPro: true },
     { key: 'tvgId', label: 'tvg-id', onlyPro: true },
     { key: 'tvgName', label: 'tvg-name', onlyPro: true },
-    { key: 'tvgLogo', label: 'Logo' },
-    { key: 'rating', label: 'Rating' },
-    { key: 'audioLanguages', label: 'Idiomas' },
+    { key: 'tvgLogo', label: 'Logo', m3uTag: 'tvg-logo' },
+    { key: 'rating', label: 'Rating', m3uTag: 'rating' },
+    { key: 'audioLanguages', label: 'Idiomas', m3uTag: 'tvg-audio' },
     { key: 'saveLogo', label: 'Guardar Logo', onlyPro: true },
-    { key: 'groupTitle', label: 'Grupo' },
+    { key: 'groupTitle', label: 'Grupo', m3uTag: 'group-title' },
     { key: 'name', label: 'Nombre del canal' },
+    { key: 'director', label: 'Director', m3uTag: 'tvg-director' },
+    { key: 'releaseDate', label: 'Fecha de estreno', m3uTag: 'tvg-release-date' },
+    { key: 'genre', label: 'Género', m3uTag: 'tvg-genre' },
+    { key: 'streamingPlatform', label: 'Plataforma', m3uTag: 'tvg-platform' },
+    { key: 'cast', label: 'Reparto', m3uTag: 'tvg-cast' },
+    { key: 'overview', label: 'Sinopsis', m3uTag: 'tvg-overview' },
+    { key: 'duration', label: 'Duración', m3uTag: 'tvg-duration' },
+    { key: 'poster', label: 'Póster', m3uTag: 'tvg-poster' },
+    { key: 'backdrop', label: 'Imagen de fondo', m3uTag: 'tvg-backdrop' },
+    { key: 'trailer', label: 'Tráiler', m3uTag: 'tvg-trailer' },
     { key: 'url', label: 'URL del stream', onlyPro: true },
     { key: 'play', label: 'Probar' },
 ];
@@ -44,6 +54,16 @@ const DEFAULT_VISIBLE_COLUMNS: Record<ColumnKey, boolean> = {
     saveLogo: true,
     groupTitle: true,
     name: true,
+    director: false,
+    releaseDate: false,
+    genre: false,
+    streamingPlatform: false,
+    cast: false,
+    overview: false,
+    duration: false,
+    poster: false,
+    backdrop: false,
+    trailer: false,
     url: true,
     play: true,
 };
@@ -425,17 +445,11 @@ const EditorTab: React.FC<EditorTabProps> = ({ channelsHook, settingsHook }) => 
     const totalTableWidth = useMemo(() => {
         let width = columnWidths.select + columnWidths.order;
 
-        if (isColumnVisible('status')) width += columnWidths.status;
-        if (isColumnVisible('tvgId')) width += columnWidths.tvgId;
-        if (isColumnVisible('tvgName')) width += columnWidths.tvgName;
-        if (isColumnVisible('tvgLogo')) width += columnWidths.tvgLogo;
-        if (isColumnVisible('rating')) width += columnWidths.rating;
-        if (isColumnVisible('audioLanguages')) width += columnWidths.audioLanguages;
-        if (isColumnVisible('saveLogo')) width += columnWidths.saveLogo;
-        if (isColumnVisible('groupTitle')) width += columnWidths.groupTitle;
-        if (isColumnVisible('name')) width += columnWidths.name;
-        if (isColumnVisible('url')) width += columnWidths.url;
-        if (isColumnVisible('play')) width += columnWidths.play;
+        for (const col of ALL_EDITOR_COLUMNS) {
+            if (isColumnVisible(col.key)) {
+                width += columnWidths[col.key];
+            }
+        }
 
         return width;
     }, [columnWidths, visibleColumns, isSencillo]);
@@ -2658,17 +2672,11 @@ const EditorTab: React.FC<EditorTabProps> = ({ channelsHook, settingsHook }) => 
 
     const gridTemplateColumns = useMemo(() => {
         const cols: string[] = [`${columnWidths.select}px`, `${columnWidths.order}px`];
-        if (isColumnVisible('status')) cols.push(`${columnWidths.status}px`);
-        if (isColumnVisible('tvgId')) cols.push(`${columnWidths.tvgId}px`);
-        if (isColumnVisible('tvgName')) cols.push(`${columnWidths.tvgName}px`);
-        if (isColumnVisible('tvgLogo')) cols.push(`${columnWidths.tvgLogo}px`);
-        if (isColumnVisible('rating')) cols.push(`${columnWidths.rating}px`);
-        if (isColumnVisible('audioLanguages')) cols.push(`${columnWidths.audioLanguages}px`);
-        if (isColumnVisible('saveLogo')) cols.push(`${columnWidths.saveLogo}px`);
-        if (isColumnVisible('groupTitle')) cols.push(`${columnWidths.groupTitle}px`);
-        if (isColumnVisible('name')) cols.push(`${columnWidths.name}px`);
-        if (isColumnVisible('url')) cols.push(`${columnWidths.url}px`);
-        if (isColumnVisible('play')) cols.push(`${columnWidths.play}px`);
+        for (const col of ALL_EDITOR_COLUMNS) {
+            if (isColumnVisible(col.key)) {
+                cols.push(`${columnWidths[col.key]}px`);
+            }
+        }
         return cols.join(' ');
     }, [columnWidths, visibleColumns, isSencillo]);
 
@@ -2998,9 +3006,32 @@ const EditorTab: React.FC<EditorTabProps> = ({ channelsHook, settingsHook }) => 
                                 </button>
 
                                 {showColumnsDropdown && (
-                                    <div className="absolute right-0 mt-2 w-60 bg-gray-800 border border-gray-600 rounded-md shadow-xl z-30 p-3">
-                                        <p className="text-xs text-gray-400 uppercase tracking-wide font-semibold mb-2">Columnas visibles</p>
-                                        <div className="space-y-2 max-h-64 overflow-y-auto">
+                                    <div className="absolute right-0 mt-2 w-72 bg-gray-800 border border-gray-600 rounded-md shadow-xl z-30 p-3">
+                                        <div className="flex items-center justify-between mb-2">
+                                            <p className="text-xs text-gray-400 uppercase tracking-wide font-semibold">Columnas visibles</p>
+                                            <div className="flex items-center gap-2 text-[11px]">
+                                                <button
+                                                    type="button"
+                                                    onClick={() => {
+                                                        const allOn = { ...visibleColumns };
+                                                        visibleColumnOptions.forEach(c => { allOn[c.key] = true; });
+                                                        setVisibleColumns(allOn);
+                                                    }}
+                                                    className="text-blue-400 hover:text-blue-300"
+                                                >
+                                                    Todas
+                                                </button>
+                                                <span className="text-gray-600">|</span>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setVisibleColumns({ ...DEFAULT_VISIBLE_COLUMNS })}
+                                                    className="text-gray-400 hover:text-gray-200"
+                                                >
+                                                    Por defecto
+                                                </button>
+                                            </div>
+                                        </div>
+                                        <div className="space-y-2 max-h-80 overflow-y-auto pr-1">
                                             {visibleColumnOptions.map((column) => (
                                                 <label key={column.key} className="flex items-center gap-2 text-sm text-gray-200 cursor-pointer">
                                                     <input
@@ -3016,12 +3047,14 @@ const EditorTab: React.FC<EditorTabProps> = ({ channelsHook, settingsHook }) => 
                                                                 [column.key]: isChecked,
                                                             }));
                                                         }}
-                                                        className="form-checkbox h-4 w-4 text-blue-600 bg-gray-700 border-gray-600 rounded focus:ring-blue-500"
+                                                        className="form-checkbox h-4 w-4 text-blue-600 bg-gray-700 border-gray-600 rounded focus:ring-blue-500 shrink-0"
                                                     />
-                                                    <span>{column.label}</span>
-                                                    {column.key === 'name' && (
-                                                        <span className="text-[10px] text-gray-500 ml-auto">obligatoria</span>
-                                                    )}
+                                                    <span className="truncate">{column.label}</span>
+                                                    {column.key === 'name' ? (
+                                                        <span className="text-[10px] text-gray-500 ml-auto shrink-0">obligatoria</span>
+                                                    ) : column.m3uTag ? (
+                                                        <span className="text-[10px] text-gray-500 ml-auto shrink-0 font-mono">{column.m3uTag}</span>
+                                                    ) : null}
                                                 </label>
                                             ))}
                                         </div>
@@ -3367,6 +3400,56 @@ const EditorTab: React.FC<EditorTabProps> = ({ channelsHook, settingsHook }) => 
                         {isColumnVisible('name') && (
                             <ResizableHeader width={columnWidths.name} onResize={(w) => handleResize('name', w)} align="left">
                                 Nombre del Canal
+                            </ResizableHeader>
+                        )}
+                        {isColumnVisible('director') && (
+                            <ResizableHeader width={columnWidths.director} onResize={(w) => handleResize('director', w)} align="left">
+                                <span title="Director (tvg-director)">Director</span>
+                            </ResizableHeader>
+                        )}
+                        {isColumnVisible('releaseDate') && (
+                            <ResizableHeader width={columnWidths.releaseDate} onResize={(w) => handleResize('releaseDate', w)} align="left">
+                                <span title="Fecha de estreno (tvg-release-date)">Estreno</span>
+                            </ResizableHeader>
+                        )}
+                        {isColumnVisible('genre') && (
+                            <ResizableHeader width={columnWidths.genre} onResize={(w) => handleResize('genre', w)} align="left">
+                                <span title="Género (tvg-genre)">Género</span>
+                            </ResizableHeader>
+                        )}
+                        {isColumnVisible('streamingPlatform') && (
+                            <ResizableHeader width={columnWidths.streamingPlatform} onResize={(w) => handleResize('streamingPlatform', w)} align="left">
+                                <span title="Plataforma de streaming (tvg-platform)">Plataforma</span>
+                            </ResizableHeader>
+                        )}
+                        {isColumnVisible('cast') && (
+                            <ResizableHeader width={columnWidths.cast} onResize={(w) => handleResize('cast', w)} align="left">
+                                <span title="Reparto (tvg-cast)">Reparto</span>
+                            </ResizableHeader>
+                        )}
+                        {isColumnVisible('overview') && (
+                            <ResizableHeader width={columnWidths.overview} onResize={(w) => handleResize('overview', w)} align="left">
+                                <span title="Sinopsis (tvg-overview)">Sinopsis</span>
+                            </ResizableHeader>
+                        )}
+                        {isColumnVisible('duration') && (
+                            <ResizableHeader width={columnWidths.duration} onResize={(w) => handleResize('duration', w)} align="left">
+                                <span title="Duración (tvg-duration)">Duración</span>
+                            </ResizableHeader>
+                        )}
+                        {isColumnVisible('poster') && (
+                            <ResizableHeader width={columnWidths.poster} onResize={(w) => handleResize('poster', w)} align="center">
+                                <span title="Imagen de póster (tvg-poster)">Póster</span>
+                            </ResizableHeader>
+                        )}
+                        {isColumnVisible('backdrop') && (
+                            <ResizableHeader width={columnWidths.backdrop} onResize={(w) => handleResize('backdrop', w)} align="center">
+                                <span title="Imagen de fondo (tvg-backdrop)">Fondo</span>
+                            </ResizableHeader>
+                        )}
+                        {isColumnVisible('trailer') && (
+                            <ResizableHeader width={columnWidths.trailer} onResize={(w) => handleResize('trailer', w)} align="left">
+                                <span title="URL del tráiler (tvg-trailer)">Tráiler</span>
                             </ResizableHeader>
                         )}
                         {isColumnVisible('url') && (

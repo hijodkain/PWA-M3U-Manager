@@ -6,7 +6,85 @@ import { useAppMode } from './AppModeContext';
 import EditableCell from './EditableCell';
 import { Channel } from './index';
 
-type ColumnKey = 'status' | 'tvgId' | 'tvgName' | 'tvgLogo' | 'rating' | 'audioLanguages' | 'saveLogo' | 'groupTitle' | 'name' | 'url' | 'play';
+export type EditorColumnKey =
+    | 'status'
+    | 'tvgId'
+    | 'tvgName'
+    | 'tvgLogo'
+    | 'rating'
+    | 'audioLanguages'
+    | 'saveLogo'
+    | 'groupTitle'
+    | 'name'
+    | 'director'
+    | 'releaseDate'
+    | 'genre'
+    | 'streamingPlatform'
+    | 'cast'
+    | 'overview'
+    | 'duration'
+    | 'poster'
+    | 'backdrop'
+    | 'trailer'
+    | 'url'
+    | 'play';
+
+type ColumnKey = EditorColumnKey;
+
+const ImageUrlCell: React.FC<{
+    value: string;
+    emptyLabel: string;
+    alt: string;
+    title: string;
+    onSave: (val: string) => void;
+}> = ({ value, emptyLabel, alt, title, onSave }) => {
+    const [isEditing, setIsEditing] = useState(false);
+    const [imgError, setImgError] = useState(false);
+
+    useEffect(() => {
+        setImgError(false);
+    }, [value]);
+
+    return (
+        <div
+            className="px-2 py-2 text-center flex items-center justify-center overflow-hidden h-full"
+            onDoubleClick={() => setIsEditing(true)}
+            title={value ? `${title} (${value})` : title}
+        >
+            {isEditing ? (
+                <input
+                    type="text"
+                    defaultValue={value}
+                    autoFocus
+                    onBlur={(e) => {
+                        onSave(e.target.value);
+                        setIsEditing(false);
+                    }}
+                    onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                            onSave(e.currentTarget.value);
+                            setIsEditing(false);
+                        }
+                        if (e.key === 'Escape') {
+                            setIsEditing(false);
+                        }
+                    }}
+                    className="w-full text-xs bg-gray-900 text-white border border-blue-500 rounded px-1 py-0.5"
+                    onClick={(e) => e.stopPropagation()}
+                />
+            ) : value && !imgError ? (
+                <img
+                    src={value}
+                    alt={alt}
+                    className="h-8 w-auto object-contain rounded-sm cursor-pointer hover:opacity-80 transition-opacity"
+                    onError={() => setImgError(true)}
+                />
+            ) : (
+                <span className="text-gray-500 text-xs cursor-text select-text">{emptyLabel}</span>
+            )}
+        </div>
+    );
+};
 
 // Celda con marquee al pasar el ratón, solo si el texto realmente desborda su ancho.
 // Definida fuera de SortableChannelRow para no perder el estado de edición en cada re-render de la fila.
@@ -272,6 +350,84 @@ const SortableChannelRow: React.FC<SortableChannelRowProps> = ({
             {isColumnVisible('name') && (
                 <div className="px-2 py-2 text-sm text-white font-medium overflow-hidden">
                      <MarqueeCell value={channel.name} onSave={(val) => onUpdate(channel.id, 'name', val)} />
+                </div>
+            )}
+
+            {/* Director */}
+            {isColumnVisible('director') && (
+                <div className="px-2 py-2 text-sm text-gray-300 overflow-hidden">
+                    <MarqueeCell value={channel.director || ''} onSave={(val) => onUpdate(channel.id, 'director', val)} />
+                </div>
+            )}
+
+            {/* Fecha de estreno */}
+            {isColumnVisible('releaseDate') && (
+                <div className="px-2 py-2 text-sm text-gray-300 overflow-hidden">
+                    <MarqueeCell value={channel.releaseDate || ''} onSave={(val) => onUpdate(channel.id, 'releaseDate', val)} />
+                </div>
+            )}
+
+            {/* Género */}
+            {isColumnVisible('genre') && (
+                <div className="px-2 py-2 text-sm text-gray-300 overflow-hidden">
+                    <MarqueeCell value={channel.genre || ''} onSave={(val) => onUpdate(channel.id, 'genre', val)} />
+                </div>
+            )}
+
+            {/* Plataforma */}
+            {isColumnVisible('streamingPlatform') && (
+                <div className="px-2 py-2 text-sm text-gray-300 overflow-hidden">
+                    <MarqueeCell value={channel.streamingPlatform || ''} onSave={(val) => onUpdate(channel.id, 'streamingPlatform', val)} />
+                </div>
+            )}
+
+            {/* Reparto */}
+            {isColumnVisible('cast') && (
+                <div className="px-2 py-2 text-sm text-gray-300 overflow-hidden">
+                    <MarqueeCell value={channel.cast || ''} onSave={(val) => onUpdate(channel.id, 'cast', val)} />
+                </div>
+            )}
+
+            {/* Sinopsis */}
+            {isColumnVisible('overview') && (
+                <div className="px-2 py-2 text-sm text-gray-300 overflow-hidden">
+                    <MarqueeCell value={channel.overview || ''} onSave={(val) => onUpdate(channel.id, 'overview', val)} />
+                </div>
+            )}
+
+            {/* Duración */}
+            {isColumnVisible('duration') && (
+                <div className="px-2 py-2 text-sm text-gray-300 overflow-hidden">
+                    <MarqueeCell value={channel.duration || ''} onSave={(val) => onUpdate(channel.id, 'duration', val)} />
+                </div>
+            )}
+
+            {/* Póster */}
+            {isColumnVisible('poster') && (
+                <ImageUrlCell
+                    value={channel.poster || ''}
+                    emptyLabel="Sin póster"
+                    alt="póster"
+                    title="Doble clic para editar URL del póster"
+                    onSave={(val) => onUpdate(channel.id, 'poster', val)}
+                />
+            )}
+
+            {/* Imagen de fondo */}
+            {isColumnVisible('backdrop') && (
+                <ImageUrlCell
+                    value={channel.backdrop || ''}
+                    emptyLabel="Sin fondo"
+                    alt="fondo"
+                    title="Doble clic para editar URL de la imagen de fondo"
+                    onSave={(val) => onUpdate(channel.id, 'backdrop', val)}
+                />
+            )}
+
+            {/* Tráiler */}
+            {isColumnVisible('trailer') && (
+                <div className="px-2 py-2 text-sm text-blue-300 overflow-hidden">
+                    <MarqueeCell value={channel.trailer || ''} onSave={(val) => onUpdate(channel.id, 'trailer', val)} />
                 </div>
             )}
 
