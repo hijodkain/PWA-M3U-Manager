@@ -230,7 +230,26 @@ const EditorTab: React.FC<EditorTabProps> = ({ channelsHook, settingsHook }) => 
     const [urlSortMode, setUrlSortMode] = useState<'none' | 'alpha' | 'domain-cycle'>('none');
     const [domainCycleStep, setDomainCycleStep] = useState(0);
     const [tableSortMode, setTableSortMode] = useState<
-        'none' | 'tvgId' | 'tvgName' | 'status' | 'tvgLogo' | 'rating-desc' | 'rating-asc' | 'groupTitle'
+        | 'none'
+        | 'tvgId'
+        | 'tvgName'
+        | 'status'
+        | 'tvgLogo'
+        | 'rating-desc'
+        | 'rating-asc'
+        | 'audioLanguages'
+        | 'groupTitle'
+        | 'name'
+        | 'director'
+        | 'releaseDate'
+        | 'genre'
+        | 'streamingPlatform'
+        | 'cast'
+        | 'overview'
+        | 'duration'
+        | 'poster'
+        | 'backdrop'
+        | 'trailer'
     >('none');
     const [isAssigningTmdbIds, setIsAssigningTmdbIds] = useState(false);
     const [tmdbProgress, setTmdbProgress] = useState<{ processed: number; total: number } | null>(null);
@@ -636,6 +655,59 @@ const EditorTab: React.FC<EditorTabProps> = ({ channelsHook, settingsHook }) => 
             });
         }
 
+        if (tableSortMode === 'poster' || tableSortMode === 'backdrop') {
+            const field = tableSortMode;
+            return copy.sort((a, b) => {
+                const aEmpty = !(a[field] || '').trim();
+                const bEmpty = !(b[field] || '').trim();
+                if (aEmpty !== bEmpty) return aEmpty ? -1 : 1;
+                return a.order - b.order;
+            });
+        }
+
+        if (tableSortMode === 'duration') {
+            const parseMinutes = (val?: string): number | null => {
+                if (!val) return null;
+                const match = val.match(/(\d+(?:[.,]\d+)?)/);
+                if (!match) return null;
+                const num = parseFloat(match[1].replace(',', '.'));
+                return isNaN(num) ? null : num;
+            };
+            return copy.sort((a, b) => {
+                const aEmpty = !(a.duration || '').trim();
+                const bEmpty = !(b.duration || '').trim();
+                if (aEmpty !== bEmpty) return aEmpty ? -1 : 1;
+                const mA = parseMinutes(a.duration);
+                const mB = parseMinutes(b.duration);
+                if (mA !== null && mB !== null && mA !== mB) return mA - mB;
+                const byText = (a.duration || '').localeCompare(b.duration || '', 'es', { numeric: true, sensitivity: 'base' });
+                return byText !== 0 ? byText : a.order - b.order;
+            });
+        }
+
+        if (
+            tableSortMode === 'audioLanguages' ||
+            tableSortMode === 'name' ||
+            tableSortMode === 'director' ||
+            tableSortMode === 'releaseDate' ||
+            tableSortMode === 'genre' ||
+            tableSortMode === 'streamingPlatform' ||
+            tableSortMode === 'cast' ||
+            tableSortMode === 'overview' ||
+            tableSortMode === 'trailer'
+        ) {
+            const field = tableSortMode;
+            return copy.sort((a, b) => {
+                const valA = (a[field] || '').trim();
+                const valB = (b[field] || '').trim();
+                const aEmpty = !valA;
+                const bEmpty = !valB;
+                if (aEmpty !== bEmpty) return aEmpty ? -1 : 1;
+                const byText = valA.localeCompare(valB, 'es', { numeric: true, sensitivity: 'base' });
+                return byText !== 0 ? byText : a.order - b.order;
+            });
+        }
+
         return copy.sort((a, b) => {
             const byRank = statusRank(a) - statusRank(b);
             if (byRank !== 0) return byRank;
@@ -704,7 +776,26 @@ const EditorTab: React.FC<EditorTabProps> = ({ channelsHook, settingsHook }) => 
         }
     };
 
-    const handleHeaderSortToggle = (mode: 'tvgId' | 'tvgName' | 'status' | 'tvgLogo' | 'groupTitle') => {
+    const handleHeaderSortToggle = (
+        mode:
+            | 'tvgId'
+            | 'tvgName'
+            | 'status'
+            | 'tvgLogo'
+            | 'audioLanguages'
+            | 'groupTitle'
+            | 'name'
+            | 'director'
+            | 'releaseDate'
+            | 'genre'
+            | 'streamingPlatform'
+            | 'cast'
+            | 'overview'
+            | 'duration'
+            | 'poster'
+            | 'backdrop'
+            | 'trailer'
+    ) => {
         setUrlSortMode('none');
         setDomainCycleStep(0);
         setShowRelativeOrder(false);
@@ -1538,6 +1629,7 @@ const EditorTab: React.FC<EditorTabProps> = ({ channelsHook, settingsHook }) => 
             api_key: apiKey,
             language: 'es-ES',
             append_to_response: 'watch/providers,credits,videos,images',
+            include_image_language: 'es,en,null',
         });
 
         const response = await fetch(`https://api.themoviedb.org/3/${mediaType}/${id}?${params.toString()}`, {
@@ -1802,7 +1894,6 @@ const EditorTab: React.FC<EditorTabProps> = ({ channelsHook, settingsHook }) => 
                 }
             }
             fieldUpdates.name = formattedName;
-            fieldUpdates.tvgName = formattedName;
         }
         if (selectedFields.trailer && detail.trailer) {
             fieldUpdates.trailer = detail.trailer;
@@ -1811,6 +1902,206 @@ const EditorTab: React.FC<EditorTabProps> = ({ channelsHook, settingsHook }) => 
         return fieldUpdates;
     };
 
+    const buildChannelUpdateFromTmdbDetail = async (
+        channel: Channel,
+        resolvedId: number,
+        resolvedMediaType: TmdbMediaType,
+        detail: NonNullable<Awaited<ReturnType<typeof fetchTmdbDetail>>>,
+        tmdbApiKey: string,
+        seasonCache: Map<string, Awaited<ReturnType<typeof fetchTmdbSeasonDetail>>>,
+        includeTvgId: boolean
+    ): Promise<Partial<Channel>> => {
+        let targetGroupTitle: string | undefined = undefined;
+        if (assignTmdbGroup) {
+            const detectedPlatform = detectTmdbPlatform(channel, detail);
+            const detectedGenre = detectTmdbGenre(detail);
+            const formattedType = resolvedMediaType === 'movie' ? 'Movies' : 'Series';
+            targetGroupTitle = `${formattedType} - ${detectedPlatform} | ${detectedGenre}`;
+        }
+
+        const customFieldUpdates = buildTmdbFieldUpdates(detail, tmdbExtractionFields);
+        const targetUpdates: Partial<Channel> = {
+            ...(includeTvgId ? { tvgId: String(resolvedId) } : {}),
+            ...(detail.rating ? { rating: detail.rating } : {}),
+            ...(targetGroupTitle ? { groupTitle: targetGroupTitle } : {}),
+            ...customFieldUpdates,
+        };
+
+        if (resolvedMediaType === 'tv') {
+            const epInfo = parseEpisodeInfo(channel.name, channel.tvgName);
+            if (epInfo) {
+                if (tmdbExtractionFields.localizedName) {
+                    const seriesName = detail.localizedName?.trim() || epInfo.cleanSeriesTitle;
+                    if (seriesName) {
+                        targetUpdates.name = `${seriesName} ${epInfo.formattedSuffix}`;
+                    }
+                }
+
+                if (tmdbExtractionFields.poster) {
+                    const seasonKey = `${resolvedId}:${epInfo.season}`;
+                    let seasonData = seasonCache.get(seasonKey);
+                    if (seasonData === undefined) {
+                        seasonData = await fetchTmdbSeasonDetail(resolvedId, epInfo.season, tmdbApiKey);
+                        seasonCache.set(seasonKey, seasonData);
+                    }
+
+                    if (epInfo.episode === 1) {
+                        const ep1Poster = seasonData?.seasonPoster || detail.poster || '';
+                        if (ep1Poster) {
+                            targetUpdates.tvgLogo = ep1Poster;
+                            targetUpdates.poster = ep1Poster;
+                        }
+                    } else {
+                        const episodeImage = seasonData?.episodeStills.get(epInfo.episode);
+                        if (episodeImage) {
+                            targetUpdates.tvgLogo = episodeImage;
+                            targetUpdates.poster = episodeImage;
+                        }
+                    }
+                }
+            }
+        } else if (!detail.poster) {
+            delete targetUpdates.tvgLogo;
+        }
+
+        // En ningún caso se puede modificar el tvg-name original del canal
+        delete targetUpdates.tvgName;
+
+        return targetUpdates;
+    };
+
+    // Botón principal TMDB: toma el tvg-id como TMDB-id de los canales seleccionados
+    // y rellena/actualiza los campos seleccionados (y el grupo con formato si está activado).
+    const handleFillFromTmdbByTvgId = async () => {
+        if (isAssigningTmdbIds) return;
+
+        const tmdbApiKey = settingsHook.tmdbApiKey.trim();
+        if (!tmdbApiKey) {
+            alert('Configura primero la API key de TMDB en Ajustes > Verificación.');
+            return;
+        }
+
+        const selectedChannelSet = new Set(selectedChannels);
+        const targets = channels.filter((channel) => selectedChannelSet.has(channel.id));
+        if (targets.length === 0) {
+            setShowTmdbNoSelectionModal(true);
+            return;
+        }
+
+        const updates = new Map<string, Partial<Channel>>();
+        const detailCache = new Map<string, Awaited<ReturnType<typeof fetchTmdbDetail>>>();
+        const seasonCache = new Map<string, Awaited<ReturnType<typeof fetchTmdbSeasonDetail>>>();
+        let processed = 0;
+        let noTmdbId = 0;
+        let notFound = 0;
+        let skippedLive = 0;
+        let errors = 0;
+        const concurrency = 3;
+
+        const getCachedDetail = async (id: number, type: TmdbMediaType) => {
+            const key = `${type}:${id}`;
+            if (detailCache.has(key)) {
+                return detailCache.get(key) || null;
+            }
+            const detail = await fetchTmdbDetail(id, type, tmdbApiKey);
+            detailCache.set(key, detail);
+            return detail;
+        };
+
+        setIsAssigningTmdbIds(true);
+        setTmdbProgress({ processed: 0, total: targets.length });
+
+        try {
+            for (let index = 0; index < targets.length; index += concurrency) {
+                const batch = targets.slice(index, index + concurrency);
+
+                await Promise.all(batch.map(async (channel) => {
+                    try {
+                        const tmdbId = extractTmdbIdFromTvgId(channel.tvgId || '');
+                        if (!tmdbId) {
+                            noTmdbId += 1;
+                            return;
+                        }
+
+                        const classification = detectGroupClassification(channel.groupTitle || '');
+                        if (classification === 'live') {
+                            skippedLive += 1;
+                            return;
+                        }
+
+                        const primaryType: TmdbMediaType = classification === 'tv' ? 'tv' : 'movie';
+                        const secondaryType: TmdbMediaType = primaryType === 'movie' ? 'tv' : 'movie';
+
+                        let resolvedMediaType: TmdbMediaType = primaryType;
+                        let detail = await getCachedDetail(tmdbId, primaryType);
+                        if (!detail) {
+                            detail = await getCachedDetail(tmdbId, secondaryType);
+                            if (detail) {
+                                resolvedMediaType = secondaryType;
+                            }
+                        }
+
+                        if (!detail) {
+                            notFound += 1;
+                            return;
+                        }
+
+                        const channelUpdate = await buildChannelUpdateFromTmdbDetail(
+                            channel,
+                            tmdbId,
+                            resolvedMediaType,
+                            detail,
+                            tmdbApiKey,
+                            seasonCache,
+                            false
+                        );
+
+                        if (Object.keys(channelUpdate).length > 0) {
+                            updates.set(channel.id, channelUpdate);
+                        } else {
+                            notFound += 1;
+                        }
+                    } catch {
+                        errors += 1;
+                    } finally {
+                        processed += 1;
+                        setTmdbProgress({ processed, total: targets.length });
+                    }
+                }));
+            }
+
+            if (updates.size > 0) {
+                channelsHook.setChannels((previous) => previous.map((channel) => {
+                    const update = updates.get(channel.id);
+                    if (!update) return channel;
+
+                    const { tvgName: _ignoredTvgName, ...safeUpdate } = update;
+                    return {
+                        ...channel,
+                        ...safeUpdate,
+                    };
+                }));
+                channelsHook.saveStateToHistory();
+            }
+
+            setTmdbMetadataRunSummary({
+                scopeLabel: 'canales seleccionados (usando tvg-id como TMDB-id)',
+                updated: updates.size,
+                noTmdbId,
+                notFound,
+                skippedLive,
+                errors,
+            });
+            setShowTmdbMetadataResultModal(true);
+        } finally {
+            setIsAssigningTmdbIds(false);
+            setTmdbProgress(null);
+        }
+    };
+
+    // Botón "TMDB revisión profunda": limpia el título del nombre del canal, busca su TMDB-id,
+    // comprueba que corresponda contra el tvg-logo y, solo si coincide, añade tvg-id y los campos seleccionados.
+    // Nunca modifica tvg-name.
     const handleDeepTmdbReview = async () => {
         if (isSyncingTmdbMetadata) return;
 
@@ -1821,21 +2112,31 @@ const EditorTab: React.FC<EditorTabProps> = ({ channelsHook, settingsHook }) => 
         }
 
         const selectedChannelSet = new Set(selectedChannels);
-        const targets = channels.filter((channel) => (
-            selectedChannelSet.has(channel.id) && !extractTmdbIdFromTvgId(channel.tvgId || '')
-        ));
+        const targets = channels.filter((channel) => selectedChannelSet.has(channel.id));
 
         if (targets.length === 0) {
-            alert('Selecciona al menos un canal sin tvg-id TMDB para revisar.');
+            setShowTmdbNoSelectionModal(true);
             return;
         }
 
-        const updates = new Map<string, { tvgId: string; rating?: string }>();
+        const updates = new Map<string, Partial<Channel>>();
+        const detailCache = new Map<string, Awaited<ReturnType<typeof fetchTmdbDetail>>>();
+        const seasonCache = new Map<string, Awaited<ReturnType<typeof fetchTmdbSeasonDetail>>>();
         let processed = 0;
         let noQuery = 0;
         let notFound = 0;
         let errors = 0;
         const concurrency = 3;
+
+        const getCachedDetail = async (id: number, type: TmdbMediaType) => {
+            const key = `${type}:${id}`;
+            if (detailCache.has(key)) {
+                return detailCache.get(key) || null;
+            }
+            const detail = await fetchTmdbDetail(id, type, tmdbApiKey);
+            detailCache.set(key, detail);
+            return detail;
+        };
 
         setIsSyncingTmdbMetadata(true);
         setTmdbMetadataProgress({ processed: 0, total: targets.length });
@@ -1852,32 +2153,80 @@ const EditorTab: React.FC<EditorTabProps> = ({ channelsHook, settingsHook }) => 
                             return;
                         }
 
-                        const mediaType: TmdbMediaType = classification === 'tv' ? 'tv' : 'movie';
-                        const sourceTitle = channel.tvgName || channel.name || '';
-                        const query = getDeepTmdbQuery(sourceTitle);
-                        if (!query) {
+                        const sourceLogoFile = extractImageFileName(channel.tvgLogo || '');
+                        if (!sourceLogoFile) {
+                            notFound += 1;
+                            return;
+                        }
+
+                        const rawName = (channel.name || '').trim();
+                        const cleanedTitle = getDeepTmdbQuery(rawName);
+                        if (!cleanedTitle) {
                             noQuery += 1;
                             return;
                         }
 
-                        const results = await searchTmdbWithFallbacks(query, mediaType, tmdbApiKey);
-                        const bestResult = getBestTmdbResult(results, query);
-                        if (!bestResult?.id || !isLikelyTmdbTitleMatch(bestResult.name, query)) {
+                        const { year } = extractYearFromTitle(rawName);
+                        const searchQuery = year ? `${cleanedTitle} (${year})` : cleanedTitle;
+
+                        const primaryType: TmdbMediaType = classification === 'tv' ? 'tv' : 'movie';
+                        const secondaryType: TmdbMediaType = primaryType === 'movie' ? 'tv' : 'movie';
+
+                        let matchedId: number | null = null;
+                        let matchedMediaType: TmdbMediaType = primaryType;
+                        let matchedDetail: NonNullable<Awaited<ReturnType<typeof fetchTmdbDetail>>> | null = null;
+
+                        for (const candidateType of [primaryType, secondaryType] as const) {
+                            const results = await searchTmdbWithFallbacks(searchQuery, candidateType, tmdbApiKey);
+                            if (results.length === 0) continue;
+
+                            const bestResult = getBestTmdbResult(results, cleanedTitle);
+                            const orderedCandidates: TmdbSearchItem[] = [];
+                            if (bestResult) {
+                                orderedCandidates.push(bestResult);
+                            }
+                            for (const item of results) {
+                                if (orderedCandidates.length >= 5) break;
+                                if (!orderedCandidates.some((c) => c.id === item.id)) {
+                                    orderedCandidates.push(item);
+                                }
+                            }
+
+                            for (const candidate of orderedCandidates) {
+                                const detail = await getCachedDetail(candidate.id, candidateType);
+                                if (!detail) continue;
+
+                                const logoMatches =
+                                    detail.allImageFileNames.has(sourceLogoFile) ||
+                                    hasMatchingTmdbLogo(channel.tvgLogo, detail.logoUrl);
+
+                                if (logoMatches) {
+                                    matchedId = candidate.id;
+                                    matchedMediaType = candidateType;
+                                    matchedDetail = detail;
+                                    break;
+                                }
+                            }
+
+                            if (matchedDetail) break;
+                        }
+
+                        if (!matchedId || !matchedDetail) {
                             notFound += 1;
                             return;
                         }
 
-                        const detail = await fetchTmdbDetail(bestResult.id, mediaType, tmdbApiKey);
-                        const hasTmdbSourceLogo = /^https:\/\/image\.tmdb\.org\//i.test(channel.tvgLogo || '');
-                        if (!detail || (hasTmdbSourceLogo && !hasMatchingTmdbLogo(channel.tvgLogo, detail.logoUrl))) {
-                            notFound += 1;
-                            return;
-                        }
+                        const channelUpdate = await buildChannelUpdateFromTmdbDetail(
+                            channel,
+                            matchedId,
+                            matchedMediaType,
+                            matchedDetail,
+                            tmdbApiKey,
+                            seasonCache,
+                            true
+                        );
 
-                        updates.set(channel.id, {
-                            tvgId: String(bestResult.id),
-                            rating: detail.rating || bestResult.rating,
-                        });
+                        updates.set(channel.id, channelUpdate);
                     } catch {
                         errors += 1;
                     } finally {
@@ -1892,17 +2241,17 @@ const EditorTab: React.FC<EditorTabProps> = ({ channelsHook, settingsHook }) => 
                     const update = updates.get(channel.id);
                     if (!update) return channel;
 
+                    const { tvgName: _ignoredTvgName, ...safeUpdate } = update;
                     return {
                         ...channel,
-                        tvgId: update.tvgId,
-                        ...(update.rating ? { rating: update.rating } : {}),
+                        ...safeUpdate,
                     };
                 }));
                 channelsHook.saveStateToHistory();
             }
 
             setTmdbRunSummary({
-                groupName: 'canales seleccionados sin tvg-id',
+                groupName: 'canales seleccionados (verificados por logo)',
                 mediaTypeLabel: 'revisión profunda',
                 updated: updates.size,
                 noQuery,
@@ -2200,7 +2549,6 @@ const EditorTab: React.FC<EditorTabProps> = ({ channelsHook, settingsHook }) => 
                                                 const seriesName = tmdbDetail?.localizedName?.trim() || epInfo.cleanSeriesTitle || query;
                                                 const formattedEpName = `${seriesName} ${epInfo.formattedSuffix}`;
                                                 targetUpdates.name = formattedEpName;
-                                                targetUpdates.tvgName = formattedEpName;
                                             }
                                         } else {
                                             if (!tmdbDetail?.poster) {
@@ -2488,7 +2836,6 @@ const EditorTab: React.FC<EditorTabProps> = ({ channelsHook, settingsHook }) => 
                                     const seriesName = detail?.localizedName?.trim() || epInfo.cleanSeriesTitle || query;
                                     const formattedEpName = `${seriesName} ${epInfo.formattedSuffix}`;
                                     targetUpdates.name = formattedEpName;
-                                    targetUpdates.tvgName = formattedEpName;
 
                                     const seasonData = seasonDetailsMap.get(epInfo.season);
                                     if (epInfo.episode === 1) {
@@ -3090,10 +3437,10 @@ const EditorTab: React.FC<EditorTabProps> = ({ channelsHook, settingsHook }) => 
                                     <div className="relative flex flex-col items-end gap-1" ref={tmdbDropdownRef}>
                                         <div className="relative inline-flex items-center rounded-full border border-cyan-500/40 bg-gray-900 shadow-lg shadow-cyan-900/20">
                                             <button
-                                                onClick={() => void handleQuickAssignTmdbIdAndRating()}
+                                                onClick={() => void handleFillFromTmdbByTvgId()}
                                                 disabled={isAssigningTmdbIds || selectedChannels.length === 0}
                                                 className="relative flex h-10 w-[162px] items-center overflow-hidden rounded-l-full p-1.5 transition-opacity hover:opacity-95 disabled:cursor-not-allowed disabled:opacity-40"
-                                                title="Busca y asigna tvg-id, rating y campos seleccionados a los canales seleccionados"
+                                                title="Toma el tvg-id como TMDB-id de los canales seleccionados y rellena los campos seleccionados (y el grupo con formato si está marcado). Nunca modifica tvg-name."
                                             >
                                                 <img
                                                     src="/icons8-the-movie-database.svg"
@@ -3206,7 +3553,7 @@ const EditorTab: React.FC<EditorTabProps> = ({ channelsHook, settingsHook }) => 
                                             onClick={() => void handleDeepTmdbReview()}
                                             disabled={isSyncingTmdbMetadata || selectedChannels.length === 0}
                                             className="flex h-10 items-center rounded-full border border-emerald-500/40 bg-gray-900 px-4 text-[12px] font-semibold text-emerald-200 shadow-lg shadow-emerald-900/20 transition-opacity hover:opacity-95 disabled:cursor-not-allowed disabled:opacity-40"
-                                            title="Revisa a fondo canales seleccionados sin tvg-id, normaliza el título y valida el logo TMDB cuando esté disponible"
+                                            title="Limpia el nombre del canal, busca su TMDB-id y lo comprueba contra tvg-logo. Solo si coincide, añade tvg-id y los campos seleccionados. Nunca modifica tvg-name."
                                         >
                                             {isSyncingTmdbMetadata ? 'TMDB revisando...' : 'TMDB revisión profunda'}
                                         </button>
@@ -3369,9 +3716,16 @@ const EditorTab: React.FC<EditorTabProps> = ({ channelsHook, settingsHook }) => 
                         )}
                         {isColumnVisible('audioLanguages') && (
                             <ResizableHeader width={columnWidths.audioLanguages} onResize={(w) => handleResize('audioLanguages', w)} align="left">
-                                <span className="text-xs font-semibold uppercase tracking-wider text-emerald-300" title="Idiomas de audio (tvg-audio)">
+                                <button
+                                    onClick={() => handleHeaderSortToggle('audioLanguages')}
+                                    className="w-full h-full cursor-pointer select-none text-left hover:text-blue-300 text-xs font-semibold uppercase tracking-wider text-emerald-300"
+                                    title={tableSortMode === 'audioLanguages' ? 'Volver al orden original' : 'Ordenar por idiomas (vacíos primero y luego A-Z)'}
+                                >
                                     Idiomas
-                                </span>
+                                    {tableSortMode === 'audioLanguages' && (
+                                        <span className="ml-1 text-[9px] text-blue-400 font-bold">(A-Z)</span>
+                                    )}
+                                </button>
                             </ResizableHeader>
                         )}
                         {isColumnVisible('saveLogo') && (
@@ -3399,57 +3753,156 @@ const EditorTab: React.FC<EditorTabProps> = ({ channelsHook, settingsHook }) => 
                         )}
                         {isColumnVisible('name') && (
                             <ResizableHeader width={columnWidths.name} onResize={(w) => handleResize('name', w)} align="left">
-                                Nombre del Canal
+                                <button
+                                    onClick={() => handleHeaderSortToggle('name')}
+                                    className="w-full h-full cursor-pointer select-none text-left hover:text-blue-300"
+                                    title={tableSortMode === 'name' ? 'Volver al orden original' : 'Ordenar por nombre (vacíos primero y luego A-Z)'}
+                                >
+                                    Nombre del Canal
+                                    {tableSortMode === 'name' && (
+                                        <span className="ml-1 text-[9px] text-blue-400 font-bold">(A-Z)</span>
+                                    )}
+                                </button>
                             </ResizableHeader>
                         )}
                         {isColumnVisible('director') && (
                             <ResizableHeader width={columnWidths.director} onResize={(w) => handleResize('director', w)} align="left">
-                                <span title="Director (tvg-director)">Director</span>
+                                <button
+                                    onClick={() => handleHeaderSortToggle('director')}
+                                    className="w-full h-full cursor-pointer select-none text-left hover:text-blue-300"
+                                    title={tableSortMode === 'director' ? 'Volver al orden original' : 'Ordenar por director (vacíos primero y luego A-Z)'}
+                                >
+                                    Director
+                                    {tableSortMode === 'director' && (
+                                        <span className="ml-1 text-[9px] text-blue-400 font-bold">(A-Z)</span>
+                                    )}
+                                </button>
                             </ResizableHeader>
                         )}
                         {isColumnVisible('releaseDate') && (
                             <ResizableHeader width={columnWidths.releaseDate} onResize={(w) => handleResize('releaseDate', w)} align="left">
-                                <span title="Fecha de estreno (tvg-release-date)">Estreno</span>
+                                <button
+                                    onClick={() => handleHeaderSortToggle('releaseDate')}
+                                    className="w-full h-full cursor-pointer select-none text-left hover:text-blue-300"
+                                    title={tableSortMode === 'releaseDate' ? 'Volver al orden original' : 'Ordenar por fecha de estreno (vacíos primero y luego cronológico)'}
+                                >
+                                    Estreno
+                                    {tableSortMode === 'releaseDate' && (
+                                        <span className="ml-1 text-[9px] text-blue-400 font-bold">(↑)</span>
+                                    )}
+                                </button>
                             </ResizableHeader>
                         )}
                         {isColumnVisible('genre') && (
                             <ResizableHeader width={columnWidths.genre} onResize={(w) => handleResize('genre', w)} align="left">
-                                <span title="Género (tvg-genre)">Género</span>
+                                <button
+                                    onClick={() => handleHeaderSortToggle('genre')}
+                                    className="w-full h-full cursor-pointer select-none text-left hover:text-blue-300"
+                                    title={tableSortMode === 'genre' ? 'Volver al orden original' : 'Ordenar por género (vacíos primero y luego A-Z)'}
+                                >
+                                    Género
+                                    {tableSortMode === 'genre' && (
+                                        <span className="ml-1 text-[9px] text-blue-400 font-bold">(A-Z)</span>
+                                    )}
+                                </button>
                             </ResizableHeader>
                         )}
                         {isColumnVisible('streamingPlatform') && (
                             <ResizableHeader width={columnWidths.streamingPlatform} onResize={(w) => handleResize('streamingPlatform', w)} align="left">
-                                <span title="Plataforma de streaming (tvg-platform)">Plataforma</span>
+                                <button
+                                    onClick={() => handleHeaderSortToggle('streamingPlatform')}
+                                    className="w-full h-full cursor-pointer select-none text-left hover:text-blue-300"
+                                    title={tableSortMode === 'streamingPlatform' ? 'Volver al orden original' : 'Ordenar por plataforma (vacíos primero y luego A-Z)'}
+                                >
+                                    Plataforma
+                                    {tableSortMode === 'streamingPlatform' && (
+                                        <span className="ml-1 text-[9px] text-blue-400 font-bold">(A-Z)</span>
+                                    )}
+                                </button>
                             </ResizableHeader>
                         )}
                         {isColumnVisible('cast') && (
                             <ResizableHeader width={columnWidths.cast} onResize={(w) => handleResize('cast', w)} align="left">
-                                <span title="Reparto (tvg-cast)">Reparto</span>
+                                <button
+                                    onClick={() => handleHeaderSortToggle('cast')}
+                                    className="w-full h-full cursor-pointer select-none text-left hover:text-blue-300"
+                                    title={tableSortMode === 'cast' ? 'Volver al orden original' : 'Ordenar por reparto (vacíos primero y luego A-Z)'}
+                                >
+                                    Reparto
+                                    {tableSortMode === 'cast' && (
+                                        <span className="ml-1 text-[9px] text-blue-400 font-bold">(A-Z)</span>
+                                    )}
+                                </button>
                             </ResizableHeader>
                         )}
                         {isColumnVisible('overview') && (
                             <ResizableHeader width={columnWidths.overview} onResize={(w) => handleResize('overview', w)} align="left">
-                                <span title="Sinopsis (tvg-overview)">Sinopsis</span>
+                                <button
+                                    onClick={() => handleHeaderSortToggle('overview')}
+                                    className="w-full h-full cursor-pointer select-none text-left hover:text-blue-300"
+                                    title={tableSortMode === 'overview' ? 'Volver al orden original' : 'Ordenar por sinopsis (vacíos primero y luego A-Z)'}
+                                >
+                                    Sinopsis
+                                    {tableSortMode === 'overview' && (
+                                        <span className="ml-1 text-[9px] text-blue-400 font-bold">(A-Z)</span>
+                                    )}
+                                </button>
                             </ResizableHeader>
                         )}
                         {isColumnVisible('duration') && (
                             <ResizableHeader width={columnWidths.duration} onResize={(w) => handleResize('duration', w)} align="left">
-                                <span title="Duración (tvg-duration)">Duración</span>
+                                <button
+                                    onClick={() => handleHeaderSortToggle('duration')}
+                                    className="w-full h-full cursor-pointer select-none text-left hover:text-blue-300"
+                                    title={tableSortMode === 'duration' ? 'Volver al orden original' : 'Ordenar por duración (vacíos primero y luego menor a mayor)'}
+                                >
+                                    Duración
+                                    {tableSortMode === 'duration' && (
+                                        <span className="ml-1 text-[9px] text-blue-400 font-bold">(↑)</span>
+                                    )}
+                                </button>
                             </ResizableHeader>
                         )}
                         {isColumnVisible('poster') && (
                             <ResizableHeader width={columnWidths.poster} onResize={(w) => handleResize('poster', w)} align="center">
-                                <span title="Imagen de póster (tvg-poster)">Póster</span>
+                                <button
+                                    onClick={() => handleHeaderSortToggle('poster')}
+                                    className="w-full h-full cursor-pointer select-none text-center hover:text-blue-300"
+                                    title={tableSortMode === 'poster' ? 'Volver al orden original' : 'Sin póster primero'}
+                                >
+                                    Póster
+                                    {tableSortMode === 'poster' && (
+                                        <span className="ml-1 text-[9px] text-blue-400 font-bold">(sin póster)</span>
+                                    )}
+                                </button>
                             </ResizableHeader>
                         )}
                         {isColumnVisible('backdrop') && (
                             <ResizableHeader width={columnWidths.backdrop} onResize={(w) => handleResize('backdrop', w)} align="center">
-                                <span title="Imagen de fondo (tvg-backdrop)">Fondo</span>
+                                <button
+                                    onClick={() => handleHeaderSortToggle('backdrop')}
+                                    className="w-full h-full cursor-pointer select-none text-center hover:text-blue-300"
+                                    title={tableSortMode === 'backdrop' ? 'Volver al orden original' : 'Sin fondo primero'}
+                                >
+                                    Fondo
+                                    {tableSortMode === 'backdrop' && (
+                                        <span className="ml-1 text-[9px] text-blue-400 font-bold">(sin fondo)</span>
+                                    )}
+                                </button>
                             </ResizableHeader>
                         )}
                         {isColumnVisible('trailer') && (
                             <ResizableHeader width={columnWidths.trailer} onResize={(w) => handleResize('trailer', w)} align="left">
-                                <span title="URL del tráiler (tvg-trailer)">Tráiler</span>
+                                <button
+                                    onClick={() => handleHeaderSortToggle('trailer')}
+                                    className="w-full h-full cursor-pointer select-none text-left hover:text-blue-300"
+                                    title={tableSortMode === 'trailer' ? 'Volver al orden original' : 'Ordenar por tráiler (vacíos primero y luego A-Z)'}
+                                >
+                                    Tráiler
+                                    {tableSortMode === 'trailer' && (
+                                        <span className="ml-1 text-[9px] text-blue-400 font-bold">(A-Z)</span>
+                                    )}
+                                </button>
                             </ResizableHeader>
                         )}
                         {isColumnVisible('url') && (
