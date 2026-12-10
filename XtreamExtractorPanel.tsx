@@ -61,7 +61,7 @@ const XtreamExtractorPanel: React.FC<XtreamExtractorPanelProps> = ({
     });
     const [searchTerm, setSearchTerm] = useState('');
     const [selectedKeys, setSelectedKeys] = useState<Set<string>>(new Set());
-    const [fetchVodDetails, setFetchVodDetails] = useState(true);
+    const [fetchVodDetails, setFetchVodDetails] = useState(false);
     const [enrichWithTmdb, setEnrichWithTmdb] = useState(Boolean(tmdbApiKey.trim()));
     const [isExtracting, setIsExtracting] = useState(false);
     const [progress, setProgress] = useState<XtreamExtractionProgress | null>(null);
@@ -378,24 +378,6 @@ const XtreamExtractorPanel: React.FC<XtreamExtractorPanelProps> = ({
 
             {/* Extraction Options */}
             <div className="bg-gray-900/70 rounded-lg p-3 border border-gray-700 space-y-2.5">
-                <label className="flex items-start gap-2.5 cursor-pointer select-none">
-                    <input
-                        type="checkbox"
-                        checked={fetchVodDetails}
-                        onChange={(e) => setFetchVodDetails(e.target.checked)}
-                        disabled={isExtracting}
-                        className="mt-0.5 accent-emerald-500 w-4 h-4"
-                    />
-                    <div className="text-xs">
-                        <span className="text-gray-200 font-medium">
-                            Extraer `tmdb_id` y pistas de audio (`get_vod_info`)
-                        </span>
-                        <p className="text-gray-500">
-                            Obtiene el ID exacto de TMDB, idioma real de audio, duración y fondo en cada película.
-                        </p>
-                    </div>
-                </label>
-
                 <label className={`flex items-start gap-2.5 select-none ${tmdbApiKey.trim() ? 'cursor-pointer' : 'opacity-60 cursor-not-allowed'}`}>
                     <input
                         type="checkbox"
@@ -407,12 +389,30 @@ const XtreamExtractorPanel: React.FC<XtreamExtractorPanelProps> = ({
                     <div className="text-xs">
                         <span className="text-gray-200 font-medium flex items-center gap-1">
                             <Sparkles size={13} className="text-amber-400" />
-                            Nombre y póster con texto en español vía TMDB
+                            TMDB ID, nombre y póster en español directo vía TMDB (Rápido)
                         </span>
                         <p className="text-gray-500">
                             {tmdbApiKey.trim()
-                                ? 'Usa el TMDB ID (películas) o validación por carátula (series) para asignar título ES, póster con texto ES y póster de temporada.'
+                                ? 'Consulta TMDB en paralelo desde el navegador usando título + año + validación por carátula, sin saturar el servidor IPTV.'
                                 : 'Configura tu API Key de TMDB en Ajustes para activarlo (sin ella se usan los títulos y carátulas de Xtream).'}
+                        </p>
+                    </div>
+                </label>
+
+                <label className="flex items-start gap-2.5 cursor-pointer select-none">
+                    <input
+                        type="checkbox"
+                        checked={fetchVodDetails}
+                        onChange={(e) => setFetchVodDetails(e.target.checked)}
+                        disabled={isExtracting}
+                        className="mt-0.5 accent-emerald-500 w-4 h-4"
+                    />
+                    <div className="text-xs">
+                        <span className="text-gray-300 font-medium">
+                            Consultar `get_vod_info` en el servidor IPTV <span className="text-amber-400/90">(lento · opcional)</span>
+                        </span>
+                        <p className="text-gray-500">
+                            Solo necesario si no tienes API Key de TMDB y quieres leer `tmdb_id` / pistas `ffprobe` directamente del servidor (1 petición extra por película).
                         </p>
                     </div>
                 </label>

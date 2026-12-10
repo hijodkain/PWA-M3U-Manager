@@ -560,10 +560,11 @@ const searchTmdbEntityEs = async (
         }
     }
 
-    // 2. Comprobar detalles de hasta 3 candidatos top verificando imágenes completas
-    const topCandidates = results.slice(0, 3);
+    // 2. Comprobar hasta 2 candidatos top (rápido: si el #1 coincide en imagen o año, no consulta más)
+    const topCandidates = results.slice(0, 2);
     let firstDetail: TmdbEsDetail | null = null;
-    for (const candidate of topCandidates) {
+    for (let i = 0; i < topCandidates.length; i++) {
+        const candidate = topCandidates[i];
         if (!candidate?.id) continue;
         const detail = await fetchTmdbDetailEs(candidate.id, mediaType, apiKey, signal);
         if (!detail) continue;
@@ -574,6 +575,10 @@ const searchTmdbEntityEs = async (
                 if (detail.allImageFileNames.has(fname)) {
                     return detail;
                 }
+            }
+            // Si el primer resultado ya coincide en el año exacto y no hubo match de imagen, aceptarlo rápido
+            if (i === 0 && year && detail.year === year) {
+                return detail;
             }
         } else {
             return detail;
@@ -781,10 +786,14 @@ export const extractXtreamSelection = async (
         const vodResults: Array<Channel | null> = new Array(vodItems.length).fill(null);
         let vodDone = 0;
         const tmdbMovieCache = new Map<number, TmdbEsDetail | null>();
+        const tmdbSearchCache = new Map<string, TmdbEsDetail | null>();
+
+        // Opción C: sin get_vod_info vamos directos al CDN de TMDB con alta concurrencia (16)
+        const vodConcurrency = options.fetchVodDetails ? 10 : (useTmdb ? 16 : 32);
 
         await runWithConcurrency(
             vodItems,
-            5,
+            vodConcurrency,
             async ({ stream, categoryName }, idx) => {
                 const streamId = stream.stream_id;
                 const rawName = String(stream.name || stream.title || '').trim();
@@ -835,14 +844,20 @@ export const extractXtreamSelection = async (
                             tmdbMovieCache.set(tmdbId, tmdbDetail);
                         }
                     } else if (baseTitle) {
-                        tmdbDetail = await searchTmdbEntityEs(
-                            baseTitle,
-                            year,
-                            'movie',
-                            [xtreamPoster, xtreamBackdrop].filter(Boolean),
-                            tmdbApiKey,
-                            signal
-                        );
+                        const searchKey = `${baseTitle.toLowerCase()}|${year}`;
+                        if (tmdbSearchCache.has(searchKey)) {
+                            tmdbDetail = tmdbSearchCache.get(searchKey) || null;
+                        } else {
+                            tmdbDetail = await searchTmdbEntityEs(
+                                baseTitle,
+                                year,
+                                'movie',
+                                [xtreamPoster, xtreamBackdrop].filter(Boolean),
+                                tmdbApiKey,
+                                signal
+                            );
+                            tmdbSearchCache.set(searchKey, tmdbDetail);
+                        }
                         if (tmdbDetail?.tmdbId) {
                             tmdbId = tmdbDetail.tmdbId;
                             tmdbMovieCache.set(tmdbId, tmdbDetail);
@@ -889,7 +904,7 @@ export const extractXtreamSelection = async (
                 };
 
                 vodDone++;
-                if (vodDone % 3 === 0 || vodDone === vodItems.length) {
+                if (vodDone % 5 === 0 || vodDone === vodItems.length) {
                     emitProgress(`Películas (${vodDone}/${vodItems.length})`, vodDone, vodItems.length);
                 }
             },
@@ -931,7 +946,7 @@ export const extractXtreamSelection = async (
 
         await runWithConcurrency(
             seriesItems,
-            4,
+            8,
             async ({ series, categoryName }, idx) => {
                 const seriesId = series.series_id;
                 const rawSeriesName = String(series.name || series.title || '').trim();
@@ -997,13 +1012,15 @@ export const extractXtreamSelection = async (
                 const tmdbSeasonCache = new Map<number, TmdbSeasonEsDetail | null>();
 
                 if (useTmdb && tmdbId) {
-                    for (const sk of seasonKeys) {
-                        const sNum = Number(sk);
-                        if (Number.isFinite(sNum) && !tmdbSeasonCache.has(sNum)) {
-                            const sDetail = await fetchTmdbSeasonEs(tmdbId, sNum, tmdbApiKey, signal);
+                    const uniqueSeasonNums = Array.from(
+                        new Set(seasonKeys.map((sk) => Number(sk)).filter((n) => Number.isFinite(n)))
+                    );
+                    await Promise.all(
+                        uniqueSeasonNums.map(async (sNum) => {
+                            const sDetail = await fetchTmdbSeasonEs(tmdbId!, sNum, tmdbApiKey, signal);
                             tmdbSeasonCache.set(sNum, sDetail);
-                        }
-                    }
+                        })
+                    );
                 }
 
                 const bucket = seriesEpisodesBuckets[idx];
