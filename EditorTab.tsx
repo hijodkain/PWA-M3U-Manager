@@ -285,8 +285,6 @@ const EditorTab: React.FC<EditorTabProps> = ({ channelsHook, settingsHook }) => 
     });
     const [showTmdbFieldsDropdown, setShowTmdbFieldsDropdown] = useState(false);
     const tmdbDropdownRef = useRef<HTMLDivElement>(null);
-    const [showClearFieldDropdown, setShowClearFieldDropdown] = useState(false);
-    const clearFieldDropdownRef = useRef<HTMLDivElement>(null);
 
     const updateTmdbExtractionField = (field: TmdbExtractionFieldKey, value: boolean) => {
         setTmdbExtractionFields((prev) => {
@@ -322,6 +320,8 @@ const EditorTab: React.FC<EditorTabProps> = ({ channelsHook, settingsHook }) => 
     const [showTmdbResultModal, setShowTmdbResultModal] = useState(false);
     const [isSyncingTmdbMetadata, setIsSyncingTmdbMetadata] = useState(false);
     const [tmdbMetadataProgress, setTmdbMetadataProgress] = useState<{ processed: number; total: number } | null>(null);
+    const [isConvertingImdbIds, setIsConvertingImdbIds] = useState(false);
+    const [imdbConvertProgress, setImdbConvertProgress] = useState<{ processed: number; total: number } | null>(null);
     const [tmdbMetadataRunSummary, setTmdbMetadataRunSummary] = useState<TmdbMetadataRunSummary | null>(null);
     const [showTmdbMetadataResultModal, setShowTmdbMetadataResultModal] = useState(false);
     const columnsDropdownRef = useRef<HTMLDivElement>(null);
@@ -408,9 +408,6 @@ const EditorTab: React.FC<EditorTabProps> = ({ channelsHook, settingsHook }) => 
             }
             if (tmdbDropdownRef.current && !tmdbDropdownRef.current.contains(event.target as Node)) {
                 setShowTmdbFieldsDropdown(false);
-            }
-            if (clearFieldDropdownRef.current && !clearFieldDropdownRef.current.contains(event.target as Node)) {
-                setShowClearFieldDropdown(false);
             }
         };
 
@@ -1001,28 +998,6 @@ const EditorTab: React.FC<EditorTabProps> = ({ channelsHook, settingsHook }) => 
         channelsHook.saveStateToHistory();
     };
 
-    const handleClearId = () => {
-        channelsHook.setChannels(prev =>
-            prev.map(ch =>
-                selectedChannels.includes(ch.id)
-                    ? { ...ch, tvgId: '' }
-                    : ch
-            )
-        );
-        channelsHook.saveStateToHistory();
-    };
-
-    const handleClearName = () => {
-        channelsHook.setChannels(prev =>
-            prev.map(ch =>
-                selectedChannels.includes(ch.id)
-                    ? { ...ch, tvgName: '' }
-                    : ch
-            )
-        );
-        channelsHook.saveStateToHistory();
-    };
-
     const handleClearField = (fieldKey: ClearableFieldKey) => {
         const fieldConfig = CLEARABLE_CHANNEL_FIELDS.find((f) => f.key === fieldKey);
         if (!fieldConfig) return;
@@ -1035,7 +1010,6 @@ const EditorTab: React.FC<EditorTabProps> = ({ channelsHook, settingsHook }) => 
             )
         );
         channelsHook.saveStateToHistory();
-        setShowClearFieldDropdown(false);
     };
 
     const handleClearAllExtraMetadata = () => {
@@ -1062,7 +1036,6 @@ const EditorTab: React.FC<EditorTabProps> = ({ channelsHook, settingsHook }) => 
             )
         );
         channelsHook.saveStateToHistory();
-        setShowClearFieldDropdown(false);
     };
 
     const escapeRegexForWildcard = (value: string) =>
@@ -1545,6 +1518,53 @@ const EditorTab: React.FC<EditorTabProps> = ({ channelsHook, settingsHook }) => 
 
         const numeric = Number.parseInt(match[1], 10);
         return Number.isFinite(numeric) && numeric > 0 ? numeric : null;
+    };
+
+    const extractImdbIdFromTvgId = (tvgId: string): string | null => {
+        const value = (tvgId || '').trim();
+        if (!value) return null;
+
+        const match = value.match(/(?:^|[^a-z0-9])(tt\d{6,10})(?:[^a-z0-9]|$)/i);
+        return match ? match[1].toLowerCase() : null;
+    };
+
+    const findTmdbIdByImdbId = async (
+        imdbId: string,
+        preferredTypes: TmdbMediaType[],
+        apiKey: string
+    ): Promise<{ tmdbId: number; mediaType: TmdbMediaType } | null> => {
+        const params = new URLSearchParams({
+            api_key: apiKey,
+            external_source: 'imdb_id',
+        });
+        const response = await fetch(`https://api.themoviedb.org/3/find/${encodeURIComponent(imdbId)}?${params.toString()}`);
+        if (!response.ok) return null;
+
+        const data = await response.json() as {
+            movie_results?: Array<{ id?: number }>;
+            tv_results?: Array<{ id?: number }>;
+            tv_episode_results?: Array<{ show_id?: number }>;
+        };
+
+        for (const mediaType of preferredTypes) {
+            if (mediaType === 'movie') {
+                const movieId = data.movie_results?.[0]?.id;
+                if (typeof movieId === 'number' && Number.isFinite(movieId) && movieId > 0) {
+                    return { tmdbId: movieId, mediaType: 'movie' };
+                }
+            } else {
+                const tvId = data.tv_results?.[0]?.id;
+                if (typeof tvId === 'number' && Number.isFinite(tvId) && tvId > 0) {
+                    return { tmdbId: tvId, mediaType: 'tv' };
+                }
+                const episodeShowId = data.tv_episode_results?.[0]?.show_id;
+                if (typeof episodeShowId === 'number' && Number.isFinite(episodeShowId) && episodeShowId > 0) {
+                    return { tmdbId: episodeShowId, mediaType: 'tv' };
+                }
+            }
+        }
+
+        return null;
     };
 
     // Recupera un posible ID de TMDB embebido en la URL del logo (p.ej. "tmdb-12345" o ".../12345.jpg")
@@ -2312,6 +2332,104 @@ const EditorTab: React.FC<EditorTabProps> = ({ channelsHook, settingsHook }) => 
         } finally {
             setIsSyncingTmdbMetadata(false);
             setTmdbMetadataProgress(null);
+        }
+    };
+
+    // Botón "IMDb → TMDB-id": detecta si tvg-id contiene un IMDb ID (tt...) y lo reemplaza
+    // por su TMDB ID equivalente mediante /3/find/{imdb_id}?external_source=imdb_id.
+    const handleConvertImdbToTmdbId = async () => {
+        if (isConvertingImdbIds) return;
+
+        const tmdbApiKey = settingsHook.tmdbApiKey.trim();
+        if (!tmdbApiKey) {
+            alert('Configura primero la API key de TMDB en Ajustes > Verificación.');
+            return;
+        }
+
+        const selectedChannelSet = new Set(selectedChannels);
+        const targets = channels.filter((channel) => selectedChannelSet.has(channel.id));
+        if (targets.length === 0) {
+            setShowTmdbNoSelectionModal(true);
+            return;
+        }
+
+        const updates = new Map<string, string>();
+        const imdbCache = new Map<string, { tmdbId: number; mediaType: TmdbMediaType } | null>();
+        let processed = 0;
+        let noImdbId = 0;
+        let notFound = 0;
+        let errors = 0;
+        const concurrency = 3;
+
+        setIsConvertingImdbIds(true);
+        setImdbConvertProgress({ processed: 0, total: targets.length });
+
+        try {
+            for (let index = 0; index < targets.length; index += concurrency) {
+                const batch = targets.slice(index, index + concurrency);
+
+                await Promise.all(batch.map(async (channel) => {
+                    try {
+                        const imdbId = extractImdbIdFromTvgId(channel.tvgId || '');
+                        if (!imdbId) {
+                            noImdbId += 1;
+                            return;
+                        }
+
+                        const isSeries = isDefiniteSeriesChannel(channel);
+                        const classification = detectGroupClassification(channel.groupTitle || '');
+                        const preferredTypes: TmdbMediaType[] = isSeries || classification === 'tv'
+                            ? ['tv', 'movie']
+                            : ['movie', 'tv'];
+
+                        const cacheKey = `${imdbId}:${preferredTypes.join(',')}`;
+                        let resolved = imdbCache.get(cacheKey);
+                        if (resolved === undefined) {
+                            resolved = await findTmdbIdByImdbId(imdbId, preferredTypes, tmdbApiKey);
+                            imdbCache.set(cacheKey, resolved);
+                        }
+
+                        if (!resolved) {
+                            notFound += 1;
+                            return;
+                        }
+
+                        updates.set(channel.id, String(resolved.tmdbId));
+                    } catch {
+                        errors += 1;
+                    } finally {
+                        processed += 1;
+                        setImdbConvertProgress({ processed, total: targets.length });
+                    }
+                }));
+            }
+
+            if (updates.size > 0) {
+                channelsHook.setChannels((previous) => previous.map((channel) => {
+                    const convertedTvgId = updates.get(channel.id);
+                    if (!convertedTvgId) return channel;
+
+                    return {
+                        ...channel,
+                        tvgId: convertedTvgId,
+                    };
+                }));
+                channelsHook.saveStateToHistory();
+            }
+
+            setTmdbRunSummary({
+                groupName: 'canales seleccionados (IMDb ID → TMDB ID)',
+                mediaTypeLabel: 'Conversión IMDb → TMDB-id',
+                updated: updates.size,
+                noQuery: noImdbId,
+                notFound,
+                errors,
+                recoveredFromLogo: 0,
+            });
+            setShowTmdbResultModal(true);
+        } finally {
+            setIsConvertingImdbIds(false);
+            setImdbConvertProgress(null);
         }
     };
 
@@ -3122,72 +3240,42 @@ const EditorTab: React.FC<EditorTabProps> = ({ channelsHook, settingsHook }) => 
                                     >
                                         Copiar tvg-name → Nombre
                                     </button>
-                                    <button
-                                        onClick={handleClearId}
-                                        className="bg-gray-600 hover:bg-gray-500 text-white font-medium py-1 px-3 rounded text-xs border border-gray-500"
-                                        title="Borra tvg-id"
-                                    >
-                                        Eliminar ID
-                                    </button>
-                                    <button
-                                        onClick={handleClearName}
-                                        className="bg-gray-600 hover:bg-gray-500 text-white font-medium py-1 px-3 rounded text-xs border border-gray-500"
-                                        title="Borra tvg-name"
-                                    >
-                                        Eliminar Name
-                                    </button>
-                                    <div ref={clearFieldDropdownRef} className="relative">
+                                </div>
+                                <div className="mt-3 pt-2.5 border-t border-gray-600/80">
+                                    <span className="text-[11px] text-gray-400 font-semibold mb-2 block uppercase tracking-wider">
+                                        Eliminar campos en {selectedChannels.length} seleccionados
+                                    </span>
+                                    <div className="flex flex-wrap gap-1.5">
+                                        {CLEARABLE_CHANNEL_FIELDS.map((field) => {
+                                            const populatedCount = channels.reduce((acc, ch) => {
+                                                if (!selectedChannels.includes(ch.id)) return acc;
+                                                const val = ch[field.key];
+                                                return val && String(val).trim() ? acc + 1 : acc;
+                                            }, 0);
+                                            return (
+                                                <button
+                                                    key={field.key}
+                                                    type="button"
+                                                    onClick={() => handleClearField(field.key)}
+                                                    disabled={populatedCount === 0}
+                                                    className="inline-flex items-center gap-1.5 bg-red-900/50 hover:bg-red-800/75 text-red-100 font-medium py-1 px-2.5 rounded text-xs border border-red-700/60 disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-red-900/50 transition-colors"
+                                                    title={`Borra ${field.m3uTag} en los canales seleccionados`}
+                                                >
+                                                    <span>Eliminar {field.label}</span>
+                                                    <span className={`text-[10px] px-1 py-0.2 rounded font-semibold leading-tight ${populatedCount > 0 ? 'bg-red-950/70 text-red-200' : 'bg-gray-700/80 text-gray-400'}`}>
+                                                        {populatedCount}
+                                                    </span>
+                                                </button>
+                                            );
+                                        })}
                                         <button
                                             type="button"
-                                            onClick={() => setShowClearFieldDropdown(prev => !prev)}
-                                            className="bg-red-900/60 hover:bg-red-800/80 text-red-100 font-medium py-1 px-3 rounded text-xs border border-red-700/70 inline-flex items-center gap-1"
-                                            title="Elegir cualquier campo para borrarlo en los canales seleccionados"
+                                            onClick={handleClearAllExtraMetadata}
+                                            className="inline-flex items-center bg-red-950/80 hover:bg-red-800 text-red-200 font-semibold py-1 px-2.5 rounded text-xs border border-red-600/70 transition-colors"
+                                            title="Borra rating, idiomas y todos los metadatos TMDB/Xtream"
                                         >
-                                            <span>Eliminar campo</span>
-                                            <ChevronDown size={13} className={`transition-transform ${showClearFieldDropdown ? 'rotate-180' : ''}`} />
+                                            Limpiar todos los metadatos extra
                                         </button>
-                                        {showClearFieldDropdown && (
-                                            <div className="absolute left-0 mt-1 w-64 bg-gray-800 border border-gray-600 rounded-lg shadow-2xl z-30 py-1.5 max-h-80 overflow-y-auto custom-scrollbar">
-                                                <div className="px-3 py-1 text-[10px] uppercase tracking-wider text-gray-400 font-semibold border-b border-gray-700 mb-1">
-                                                    Borrar campo en {selectedChannels.length} seleccionados
-                                                </div>
-                                                {CLEARABLE_CHANNEL_FIELDS.map((field) => {
-                                                    const populatedCount = channels.reduce((acc, ch) => {
-                                                        if (!selectedChannels.includes(ch.id)) return acc;
-                                                        const val = ch[field.key];
-                                                        return val && String(val).trim() ? acc + 1 : acc;
-                                                    }, 0);
-                                                    return (
-                                                        <button
-                                                            key={field.key}
-                                                            type="button"
-                                                            onClick={() => handleClearField(field.key)}
-                                                            disabled={populatedCount === 0}
-                                                            className="w-full px-3 py-1.5 text-left text-xs flex items-center justify-between gap-2 hover:bg-gray-700 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
-                                                            title={`Borra ${field.m3uTag} en los canales seleccionados`}
-                                                        >
-                                                            <span className="text-gray-200 truncate">
-                                                                {field.label}{' '}
-                                                                <span className="text-[10px] text-gray-400">({field.m3uTag})</span>
-                                                            </span>
-                                                            <span className={`text-[10px] px-1.5 py-0.5 rounded font-semibold shrink-0 ${populatedCount > 0 ? 'bg-red-900/50 text-red-200' : 'bg-gray-700 text-gray-500'}`}>
-                                                                {populatedCount}
-                                                            </span>
-                                                        </button>
-                                                    );
-                                                })}
-                                                <div className="border-t border-gray-700 mt-1 pt-1 px-2">
-                                                    <button
-                                                        type="button"
-                                                        onClick={handleClearAllExtraMetadata}
-                                                        className="w-full px-2 py-1.5 text-left text-xs font-semibold text-red-300 hover:bg-red-900/40 rounded transition-colors"
-                                                        title="Borra rating, idiomas y todos los metadatos TMDB/Xtream"
-                                                    >
-                                                        Limpiar todos los metadatos extra
-                                                    </button>
-                                                </div>
-                                            </div>
-                                        )}
                                     </div>
                                 </div>
                             </div>
@@ -3607,6 +3695,24 @@ const EditorTab: React.FC<EditorTabProps> = ({ channelsHook, settingsHook }) => 
                                         {tmdbMetadataProgress && (
                                             <p className="text-[11px] text-emerald-300">
                                                 TMDB-id: {tmdbMetadataProgress.processed} / {tmdbMetadataProgress.total}
+                                            </p>
+                                        )}
+                                    </div>
+                                )}
+
+                                {!isSencillo && (
+                                    <div className="flex flex-col items-end gap-1">
+                                        <button
+                                            onClick={() => void handleConvertImdbToTmdbId()}
+                                            disabled={isConvertingImdbIds || selectedChannels.length === 0}
+                                            className="flex h-10 items-center rounded-full border border-amber-500/40 bg-gray-900 px-4 text-[12px] font-semibold text-amber-200 shadow-lg shadow-amber-900/20 transition-opacity hover:opacity-95 disabled:cursor-not-allowed disabled:opacity-40"
+                                            title="Comprueba si tvg-id contiene un IMDb-id (tt...) en los canales seleccionados, busca su TMDB-id equivalente de película o serie y sustituye tvg-id."
+                                        >
+                                            {isConvertingImdbIds ? 'Convirtiendo...' : 'IMDb → TMDB-id'}
+                                        </button>
+                                        {imdbConvertProgress && (
+                                            <p className="text-[11px] text-amber-300">
+                                                IMDb→TMDB: {imdbConvertProgress.processed} / {imdbConvertProgress.total}
                                             </p>
                                         )}
                                     </div>
