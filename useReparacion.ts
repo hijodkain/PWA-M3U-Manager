@@ -9,6 +9,7 @@ interface ChannelVerificationInfo {
     quality: QualityLevel;
     resolution?: string;
     warning?: 'segments-blocked';
+    error?: string;
 }
 
 interface VerificationProgress {
@@ -88,11 +89,49 @@ export const useReparacion = (
     }, [reparacionListSearch]);
 
     /**
+     * Comprueba si una URL es válida para verificar (descarta marcadores como "-- Reparar Canal")
+     */
+    const getInvalidUrlReason = (rawUrl: string): string | null => {
+        const trimmed = (rawUrl || '').trim();
+        if (!trimmed) return 'URL vacía';
+        if (trimmed === '-- Reparar Canal' || trimmed === 'http://--' || /^--/.test(trimmed)) {
+            return 'Canal marcado para reparar (sin URL)';
+        }
+        if (!trimmed.startsWith('http://') && !trimmed.startsWith('https://')) {
+            return 'URL no válida (debe empezar por http:// o https://)';
+        }
+        try {
+            const parsed = new URL(trimmed);
+            if (!parsed.hostname || parsed.hostname === '--') {
+                return 'URL no válida';
+            }
+        } catch {
+            return 'URL mal formada';
+        }
+        return null;
+    };
+
+    /**
      * Verificación SIMPLE (AWS Lambda) - Solo comprueba si el canal está online
      * Usado para lista PRINCIPAL de canales en Reparación
      * Usa AWS Lambda para evitar bloqueo de IP local
      */
     const verifyChannelSimple = async (channelId: string, url: string) => {
+        const invalidReason = getInvalidUrlReason(url);
+        if (invalidReason) {
+            setVerificationInfo(prev => ({
+                ...prev,
+                [channelId]: { status: 'failed', quality: 'unknown', error: invalidReason }
+            }));
+            setReparacionChannels(prevChannels =>
+                prevChannels.map(ch => (ch.id === channelId ? { ...ch, status: 'failed', quality: undefined, resolution: undefined } : ch))
+            );
+            setMainChannels(prevChannels =>
+                prevChannels.map(ch => (ch.id === channelId ? { ...ch, status: 'failed', quality: undefined, resolution: undefined } : ch))
+            );
+            return;
+        }
+
         setVerificationInfo(prev => ({ 
             ...prev, 
             [channelId]: { status: 'verifying', quality: 'unknown' }
@@ -130,12 +169,15 @@ export const useReparacion = (
             trackVercelCall();
 
             const isOnline = data.status === 'ok';
+            const errorMsg = !isOnline ? (data.error || data.message || 'Stream offline') : undefined;
             
             setVerificationInfo(prev => ({ 
                 ...prev, 
                 [channelId]: {
                     status: isOnline ? 'ok' : 'failed',
-                    quality: 'unknown', // No detectamos calidad en verificación simple
+                    quality: isOnline ? (data.quality || 'unknown') : 'unknown',
+                    resolution: isOnline ? data.resolution : undefined,
+                    error: errorMsg,
                 }
             }));
 
@@ -144,22 +186,23 @@ export const useReparacion = (
             setReparacionChannels(prevChannels => 
                 prevChannels.map(ch => 
                     ch.id === channelId 
-                        ? { ...ch, status: newStatus }
+                        ? { ...ch, status: newStatus, quality: isOnline ? data.quality : undefined, resolution: isOnline ? data.resolution : undefined }
                         : ch
                 )
             );
             setMainChannels(prevChannels => 
                 prevChannels.map(ch => 
                     ch.id === channelId 
-                        ? { ...ch, status: newStatus }
+                        ? { ...ch, status: newStatus, quality: isOnline ? data.quality : undefined, resolution: isOnline ? data.resolution : undefined }
                         : ch
                 )
             );
-        } catch (error) {
+        } catch (error: any) {
             console.error('Simple verification failed', error);
+            const errorMsg = error?.name === 'AbortError' ? 'Timeout' : (error?.message || 'Verification failed');
             setVerificationInfo(prev => ({ 
                 ...prev, 
-                [channelId]: { status: 'failed', quality: 'unknown' }
+                [channelId]: { status: 'failed', quality: 'unknown', error: errorMsg }
             }));
             
             // Marcar como failed
@@ -186,6 +229,21 @@ export const useReparacion = (
      * Consume peticiones AWS Lambda con análisis de calidad
      */
     const verifyChannel = async (channelId: string, url: string) => {
+        const invalidReason = getInvalidUrlReason(url);
+        if (invalidReason) {
+            setVerificationInfo(prev => ({
+                ...prev,
+                [channelId]: { status: 'failed', quality: 'unknown', error: invalidReason }
+            }));
+            setReparacionChannels(prevChannels =>
+                prevChannels.map(ch => (ch.id === channelId ? { ...ch, status: 'failed', quality: undefined, resolution: undefined } : ch))
+            );
+            setMainChannels(prevChannels =>
+                prevChannels.map(ch => (ch.id === channelId ? { ...ch, status: 'failed', quality: undefined, resolution: undefined } : ch))
+            );
+            return;
+        }
+
         setVerificationInfo(prev => ({ 
             ...prev, 
             [channelId]: { status: 'verifying', quality: 'unknown' }
@@ -218,67 +276,93 @@ export const useReparacion = (
             // Contar petición a Vercel
             trackVercelCall();
 
-            // Fallback client-side: si el servidor de Vercel (IP de datacenter) marca como
-            // "failed" pero el stream podría estar siendo bloqueado solo para esa IP,
-            // intentamos verificar directamente desde el navegador del usuario.
-            // Con mode:'no-cors' no vemos el status, pero si fetch no lanza excepción
-            // significa que el servidor es alcanzable desde la IP del usuario.
-            if (data.status === 'failed') {
-                try {
-                    await fetch(url, {
-                        method: 'HEAD',
-                        mode: 'no-cors',
-                        signal: AbortSignal.timeout(8000),
-                    });
-                    // Si llega aquí sin excepción → servidor alcanzable desde el cliente
-                    console.log('Client-side fallback: server reachable from browser for', url);
-                    setVerificationInfo(prev => ({
-                        ...prev,
-                        [channelId]: { status: 'ok', quality: 'unknown' },
-                    }));
-                    setReparacionChannels(prev => prev.map(ch =>
-                        ch.id === channelId ? { ...ch, status: 'ok', quality: undefined, resolution: undefined } : ch
-                    ));
-                    setMainChannels(prev => prev.map(ch =>
-                        ch.id === channelId ? { ...ch, status: 'ok' } : ch
-                    ));
-                    return;
-                } catch (_) {
-                    // El cliente tampoco puede llegar → realmente offline
-                }
-            }
-            
+            const finalStatus: ChannelStatus = data.status === 'ok' ? 'ok' : 'failed';
+            const errorMsg = finalStatus === 'failed' ? (data.error || data.message || 'Stream offline') : undefined;
+
             setVerificationInfo(prev => ({ 
                 ...prev, 
                 [channelId]: {
-                    status: data.status || 'failed',
-                    quality: data.quality || 'unknown',
-                    resolution: data.resolution,
-                    warning: data.warning,
+                    status: finalStatus,
+                    quality: finalStatus === 'ok' ? (data.quality || 'unknown') : 'unknown',
+                    resolution: finalStatus === 'ok' ? data.resolution : undefined,
+                    warning: finalStatus === 'ok' ? data.warning : undefined,
+                    error: errorMsg,
                 }
             }));
 
             setReparacionChannels(prevChannels => 
                 prevChannels.map(ch => 
                     ch.id === channelId 
-                        ? { ...ch, quality: data.quality, resolution: data.resolution, status: data.status }
+                        ? {
+                            ...ch,
+                            quality: finalStatus === 'ok' ? data.quality : undefined,
+                            resolution: finalStatus === 'ok' ? data.resolution : undefined,
+                            status: finalStatus,
+                        }
                         : ch
                 )
             );
             setMainChannels(prevChannels => 
                 prevChannels.map(ch => 
                     ch.id === channelId 
-                        ? { ...ch, quality: data.quality, resolution: data.resolution, status: data.status }
+                        ? {
+                            ...ch,
+                            quality: finalStatus === 'ok' ? data.quality : undefined,
+                            resolution: finalStatus === 'ok' ? data.resolution : undefined,
+                            status: finalStatus,
+                        }
                         : ch
                 )
             );
-        } catch (error) {
+        } catch (error: any) {
             console.error('Verification failed', error);
+            const errorMsg = error?.name === 'AbortError' ? 'Timeout' : (error?.message || 'Verification failed');
             setVerificationInfo(prev => ({ 
                 ...prev, 
-                [channelId]: { status: 'failed', quality: 'unknown' }
+                [channelId]: { status: 'failed', quality: 'unknown', error: errorMsg }
             }));
+            setReparacionChannels(prevChannels =>
+                prevChannels.map(ch => (ch.id === channelId ? { ...ch, status: 'failed' } : ch))
+            );
+            setMainChannels(prevChannels =>
+                prevChannels.map(ch => (ch.id === channelId ? { ...ch, status: 'failed' } : ch))
+            );
         }
+    };
+
+    /**
+     * Verifica una lista de canales con control de concurrencia (máx. 5 a la vez)
+     * Usado por la verificación rápida de grupo para no saturar peticiones simultáneas
+     */
+    const verifyChannelsQuick = async (channels: Channel[]) => {
+        if (channels.length === 0) return;
+
+        // Marcar todos como 'verifying' inmediatamente para feedback visual claro
+        setVerificationInfo(prev => {
+            const next = { ...prev };
+            for (const ch of channels) {
+                next[ch.id] = { status: 'verifying', quality: 'unknown' };
+            }
+            return next;
+        });
+
+        const queue = [...channels];
+        const workers: Promise<void>[] = [];
+        const concurrency = Math.min(MAX_CONCURRENT_VERIFICATIONS, queue.length);
+
+        const processNext = async (): Promise<void> => {
+            while (queue.length > 0) {
+                const channel = queue.shift();
+                if (!channel) break;
+                await verifyChannel(channel.id, channel.url);
+            }
+        };
+
+        for (let i = 0; i < concurrency; i++) {
+            workers.push(processNext());
+        }
+
+        await Promise.all(workers);
     };
     
     /**
@@ -1016,6 +1100,7 @@ export const useReparacion = (
         cancelVerification,
         verifyChannel,
         verifyChannelSimple,
+        verifyChannelsQuick,
         executeBulkAction,
         failedChannelsByGroup,
         reparacionUrl,

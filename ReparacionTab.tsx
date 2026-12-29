@@ -104,6 +104,7 @@ const ReparacionTab: React.FC<ReparacionTabProps> = ({ reparacionHook, channelsH
         verificationProgress,
         cancelVerification,
         verifyChannel,
+        verifyChannelsQuick,
         executeBulkAction,
         failedChannelsByGroup,
         reparacionUrl,
@@ -654,12 +655,12 @@ const ReparacionTab: React.FC<ReparacionTabProps> = ({ reparacionHook, channelsH
             if (channelsInScope.length > 20) {
                 const toVerify = channelsInScope.slice(0, VERIFY_COUNT);
                 alert(`Lista larga detectada. Verificando solo los primeros ${VERIFY_COUNT} canales del grupo.`);
-                toVerify.forEach(ch => verifyChannel(ch.id, ch.url));
+                verifyChannelsQuick(toVerify);
             } else {
-                 channelsInScope.forEach(ch => verifyChannel(ch.id, ch.url));
+                verifyChannelsQuick(channelsInScope);
             }
         } else {
-             channelsInScope.forEach(ch => verifyChannel(ch.id, ch.url));
+            verifyChannelsQuick(channelsInScope);
         }
     };
 
@@ -941,6 +942,7 @@ const ReparacionTab: React.FC<ReparacionTabProps> = ({ reparacionHook, channelsH
                                     quality={channelInfo.quality}
                                     resolution={channelInfo.resolution}
                                     warning={channelInfo.warning}
+                                    verificationError={channelInfo.error}
                                     onVerifyClick={() => verifyChannel(ch.id, ch.url)}
                                     onPlayClick={shouldShowPlayButton ? () => openInVLC(ch.url) : undefined}
                                     isSencillo={isSencillo}
@@ -1362,6 +1364,7 @@ const ReparacionTab: React.FC<ReparacionTabProps> = ({ reparacionHook, channelsH
                                     quality={channelInfo.quality}
                                     resolution={channelInfo.resolution}
                                     warning={channelInfo.warning}
+                                    verificationError={channelInfo.error}
                                     onVerifyClick={() => verifyChannel(ch.id, ch.url)}
                                     onPlayClick={shouldShowPlayButton ? () => openInVLC(ch.url) : undefined}
                                     visibleFields={isPro ? reparacionVisibleFields : undefined}

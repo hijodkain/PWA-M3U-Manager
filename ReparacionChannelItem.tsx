@@ -34,6 +34,7 @@ interface ReparacionChannelItemProps {
     className?: string; // Add className prop
     isPendingReview?: boolean;
     warning?: 'segments-blocked';
+    verificationError?: string;
 }
 
 const MarqueeText: React.FC<{ text: string; className?: string; isSelected?: boolean; animateWhenSelected?: boolean }> = ({ text, className = "", isSelected = false, animateWhenSelected = true }) => {
@@ -112,6 +113,7 @@ const ReparacionChannelItem: React.FC<ReparacionChannelItemProps> = ({
     className = "", // Destructure className
     isPendingReview = false,
     warning,
+    verificationError,
 }) => {
     const fields = visibleFields ?? {
         logo: true,
@@ -146,7 +148,14 @@ const ReparacionChannelItem: React.FC<ReparacionChannelItemProps> = ({
             case 'ok':
                 return <span className="text-green-500 text-xs">✓ OK</span>;
             case 'failed':
-                return <span className="text-red-500 text-xs">✗ Offline</span>;
+                return (
+                    <span
+                        className="text-red-500 text-xs cursor-help"
+                        title={verificationError || 'Stream offline'}
+                    >
+                        ✗ Offline
+                    </span>
+                );
             case 'verifying':
                 return <span className="text-yellow-500 text-xs animate-pulse">⟳ Verifying...</span>;
             default:

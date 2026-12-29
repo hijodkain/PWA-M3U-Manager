@@ -592,6 +592,19 @@ export const useChannels = (setFailedChannels: React.Dispatch<React.SetStateActi
             
             // Usar la API de Vercel para evitar problemas de CORS
             const verificationPromises = batch.map(async (channel) => {
+                const trimmedUrl = (channel.url || '').trim();
+                if (
+                    !trimmedUrl ||
+                    trimmedUrl === '-- Reparar Canal' ||
+                    trimmedUrl === 'http://--' ||
+                    trimmedUrl.startsWith('--') ||
+                    (!trimmedUrl.startsWith('http://') && !trimmedUrl.startsWith('https://'))
+                ) {
+                    return {
+                        id: channel.id,
+                        status: 'failed' as ChannelStatus
+                    };
+                }
                 try {
                     const controller = new AbortController();
                     const timeoutId = setTimeout(() => controller.abort(), 20000);
